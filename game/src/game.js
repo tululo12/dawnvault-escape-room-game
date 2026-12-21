@@ -1,18 +1,19 @@
 'use strict';
-/* DAWN VAULT — a bright escape-room game.
-   Crack the combination wheel, bend the laser onto the crystal,
-   pull the colour levers in clue order, and walk out into sunrise.
-   Pure canvas, no assets. Deterministic ?shot= scenes for judging. */
-
-const cv = document.getElementById('game');
+/* THE DROWNING ARCHIVE — a first-person escape room inside a flooded
+   cathedral library. Pure canvas 1280x720, no external assets.
+   Three chained mechanisms: brass combination wheel, mirror-and-crystal
+   laser, four coloured levers — against a 180 second rising-water timer.
+   Deterministic stills: ?shot=cover|play|mech|victory&seed=7            */
+const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 const W = 1280, H = 720;
-
 const params = new URLSearchParams(location.search);
 const SHOT = params.get('shot') || '';
 const SEED = parseInt(params.get('seed') || '7', 10) || 7;
 
-function mulberry32(a) {
+/* ---------- deterministic rng ---------- */
+function mulberry(seed) {
+  let a = seed >>> 0;
   return function () {
     a |= 0; a = (a + 0x6D2B79F5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
@@ -20,72 +21,33 @@ function mulberry32(a) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const rng = mulberry32(SEED);
+let rng = mulberry(SEED * 7919 + 13);
+const R = (a, b) => a + rng() * (b - a);
+const RI = (a, b) => Math.floor(R(a, b + 1));
+const pick = arr => arr[Math.floor(rng() * arr.length)];
 
-/* Palette: cream walls, saturated teal / crimson / gold, navy outlines.
-   Bright by design so every mechanism reads at thumbnail scale. */
-const INK = '#2b3a5e';
-const CREAM = '#fffbeb', PEACH = '#fffaf0', SAND = '#ffedb8';
-const TEAL = '#45e6d2', TEAL_LT = '#6ff0de';
-const CRIM = '#ff6b7a', CORAL = '#ff9e6b';
-const GOLD = '#ffd23c', GOLD_LT = '#ffecb3', GOLD_DK = '#f5a623';
-const SKY = '#d6f4ff', SKIN = '#ffd3a8', WHITE = '#ffffff';
-const LEVER_COLS = ['#ff6b7a', '#ffd23c', '#45e6d2', '#b79bff'];
-const LEVER_NAMES = ['RED', 'GOLD', 'TEAL', 'VIOLET'];
-
-const S = {
-  view: 'cover',          // cover | room | close | victory | lose
-  stage: 0,               // 0 wheel, 1 mirror, 2 levers, 3 escaped
-  timeLeft: 180,
-  score: 0,
-  mistakes: 0,
-  paused: false,
-  muted: false,
-  t: 0,
-  heroX: 640,
-  msg: '',
-  msgT: 0,
-  shake: 0,
-  doorOpen: 0,            // 0 shut .. 1 wide open
-  confetti: [],
+/* ---------- palette: deep teal / brass gold / saturated crimson ---------- */
+const PAL = {
+  ink: '#03131a', teal0: '#06222c', teal1: '#0a3542', teal2: '#11505f',
+  teal3: '#1b7a86', aqua: '#3fd2c0', gold0: '#7a5210', gold1: '#c9971f',
+  gold2: '#f2c14e', gold3: '#ffe9a8', crim0: '#5d0f1c', crim1: '#a3162e',
+  crim2: '#e0344f', cream: '#f7ead0', parchment: '#e8d5a8', wood0: '#2a1608',
+  wood1: '#4a2a12', wood2: '#6e421e', wood3: '#96602e', stone: '#33505a'
 };
+const BOOK_COLS = ['#a3162e', '#c9971f', '#11505f', '#1b7a86', '#5d2a72',
+  '#274e13', '#8a4b12', '#7a1f3d', '#1d4e89', '#b3541e', '#386641', '#6a040f'];
 
-/* Stage 1: three-digit combination, clue carved above the wheel. */
-const combo = [0, 0, 0].map(() => Math.floor(rng() * 10));
-let dial = 0, dialPos = 0;
-const dialLocked = [null, null, null];
-
-/* Stage 2: mirror angle steps -3..3, one step bends the beam home. */
-const mirrorTarget = Math.floor(rng() * 5) - 2 || 2;
-let mirrorAngle = mirrorTarget > 0 ? mirrorTarget - 3 : mirrorTarget + 3;
-let laserCharge = 0;
-
-/* Stage 3: lever order clue, four pulls. */
-const leverOrder = [0, 1, 2, 3].sort(() => rng() - 0.5);
-let leverPos = 0;
-const leverPulled = [0, 0, 0, 0]; // pull animation timers
-
-/* Tiny WebAudio synth: clicks, chimes, fanfare. No audio files. */
-let AC = null;
-function beep(freq, dur, type, gain, when) {
-  if (S.muted) return;
-  try {
-    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-    const t0 = AC.currentTime + (when || 0);
-    const o = AC.createOscillator(), g = AC.createGain();
-    o.type = type || 'sine'; o.frequency.value = freq;
-    g.gain.setValueAtTime(gain || 0.12, t0);
-    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    o.connect(g).connect(AC.destination);
-    o.start(t0); o.stop(t0 + dur + 0.02);
-  } catch (e) { /* audio is decoration, never fatal */ }
+/* ---------- small drawing helpers ---------- */
+function lin(x0, y0, x1, y1, stops) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  for (const [o, c] of stops) g.addColorStop(o, c);
+  return g;
 }
-const sClick = () => beep(660, 0.07, 'square', 0.05);
-const sGood = () => { beep(880, 0.14, 'sine', 0.12); beep(1318, 0.2, 'sine', 0.12, 0.09); };
-const sBad = () => beep(160, 0.22, 'sawtooth', 0.08);
-const sFanfare = () => [523, 659, 784, 1046].forEach((f, i) => beep(f, 0.32, 'triangle', 0.14, i * 0.13));
-
-/* ---------- drawing helpers ---------- */
+function rad(x, y, r0, r1, stops) {
+  const g = ctx.createRadialGradient(x, y, r0, x, y, r1);
+  for (const [o, c] of stops) g.addColorStop(o, c);
+  return g;
+}
 function rr(x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -95,617 +57,876 @@ function rr(x, y, w, h, r) {
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
-function circ(x, y, r, fill, lw) {
+function poly(pts, fill) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+}
+function circle(x, y, r, fill) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (lw) { ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke(); }
 }
-function box(x, y, w, h, r, fill, lw) {
-  rr(x, y, w, h, r);
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (lw) { ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.stroke(); }
-}
-function line(x1, y1, x2, y2, col, lw) {
-  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
-  ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.stroke();
-}
-function text(str, x, y, size, fill, align, strokeW) {
-  ctx.font = '900 ' + size + 'px "Arial Black", Arial, sans-serif';
-  ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle';
-  if (strokeW) {
-    ctx.lineWidth = strokeW; ctx.strokeStyle = INK;
-    ctx.lineJoin = 'round'; ctx.strokeText(str, x, y);
-  }
-  ctx.fillStyle = fill; ctx.fillText(str, x, y);
-}
-function star(x, y, r, fill) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + i * Math.PI / 5;
-    const rad = i % 2 ? r * 0.45 : r;
-    const px = x + Math.cos(a) * rad, py = y + Math.sin(a) * rad;
-    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
-  }
-  ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
-  ctx.lineWidth = 4; ctx.strokeStyle = INK; ctx.stroke();
-}
-
-/* Sun rays fanning from a point: the dawn waiting outside. */
-function rays(cx, cy, r, n, col, alpha) {
-  ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = col;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + S.t * 0.05;
-    ctx.beginPath(); ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, r, a, a + Math.PI / n);
-    ctx.closePath(); ctx.fill();
-  }
+function text(str, x, y, size, color, align, weight, font, spacing) {
+  ctx.save();
+  ctx.font = (weight || 700) + ' ' + size + 'px ' + (font || 'Georgia, "Times New Roman", serif');
+  ctx.textAlign = align || 'center';
+  ctx.textBaseline = 'middle';
+  if (spacing) { try { ctx.letterSpacing = spacing + 'px'; } catch (e) { /* older engines */ } }
+  ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
   ctx.restore();
 }
-
-/* The room: cream vault walls, teal pillars, sand floor, banners. */
-function drawRoom() {
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, CREAM); g.addColorStop(0.72, PEACH); g.addColorStop(1, SAND);
+function glowText(str, x, y, size, color, glow, align, spacing) {
+  ctx.save();
+  ctx.shadowColor = glow; ctx.shadowBlur = 26;
+  text(str, x, y, size, color, align, 700, undefined, spacing);
+  ctx.shadowBlur = 0;
+  text(str, x, y, size, color, align, 700, undefined, spacing);
+  ctx.restore();
+}
+function lightLift() {
+  // warm ambient bounce: lifts shadows/midtones, keeps saturation
+  ctx.save();
+  ctx.globalCompositeOperation = 'soft-light';
+  ctx.fillStyle = '#ffd9a0'; ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = lin(0, 0, 0, H, [[0, 'rgba(255,205,120,0.2)'], [0.6, 'rgba(255,190,100,0.12)'], [1, 'rgba(63,210,192,0.08)']]);
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+function vignette(strength) {
+  const g = rad(W / 2, H / 2, H * 0.42, H * 0.98,
+    [[0, 'rgba(0,0,0,0)'], [1, 'rgba(1,8,12,' + strength + ')']]);
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  /* wall bricks, faint and warm */
-  ctx.strokeStyle = 'rgba(224,138,0,0.25)'; ctx.lineWidth = 3;
-  for (let y = 60; y < 540; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  for (let x = 80; x < W; x += 160) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 540); ctx.stroke(); }
-  /* floor */
-  ctx.fillStyle = SAND; ctx.fillRect(0, 540, W, 180);
-  line(0, 540, W, 540, INK, 6);
-  ctx.strokeStyle = 'rgba(34,48,77,0.18)'; ctx.lineWidth = 4;
-  for (let x = -200; x < W + 200; x += 170) {
-    ctx.beginPath(); ctx.moveTo(x, 720); ctx.lineTo(x + 90, 540); ctx.stroke();
-  }
-  /* teal pillars with gold capitals */
-  [36, W - 116].forEach((x) => {
-    box(x, 70, 80, 470, 14, TEAL_LT, 7);
-    box(x - 8, 44, 96, 44, 10, GOLD, 7);
-    box(x - 8, 500, 96, 44, 10, GOLD, 7);
-    circ(x + 40, 250, 17, GOLD_LT, 5);
-    star(x + 40, 250, 12, CRIM);
-  });
-  /* crimson banners with gold suns */
-  [190, W - 290].forEach((x) => {
-    box(x, 0, 100, 190, 8, GOLD_LT, 6);
-    ctx.beginPath();
-    ctx.moveTo(x, 190); ctx.lineTo(x + 50, 140); ctx.lineTo(x + 100, 190);
-    ctx.closePath(); ctx.fillStyle = PEACH; ctx.fill();
-    circ(x + 50, 78, 34, GOLD_LT, 6);
-    star(x + 50, 78, 24, GOLD);
-  });
 }
 
-/* The giant golden vault door. open01 slides it up into the wall. */
-function drawDoor(cx, baseY, w, h, open01) {
-  const x = cx - w / 2, y = baseY - h;
-  /* arch frame */
-  box(x - 26, y - 26, w + 52, h + 26, 60, TEAL_LT, 8);
-  /* sunrise behind the opening */
-  const sg = ctx.createLinearGradient(0, y, 0, baseY);
-  sg.addColorStop(0, SKY); sg.addColorStop(0.55, '#fff3b0'); sg.addColorStop(1, GOLD_LT);
-  rr(x, y, w, h, 46); ctx.fillStyle = sg; ctx.fill();
-  ctx.save(); rr(x, y, w, h, 46); ctx.clip();
-  rays(cx, baseY - h * 0.34, w * 0.95, 12, '#ffffff', 0.35);
-  circ(cx, baseY - h * 0.34, w * 0.21, '#fff7ae', 6);
-  /* rolling hills outside */
-  ctx.beginPath(); ctx.ellipse(cx - w * 0.3, baseY + 30, w * 0.55, h * 0.24, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#a7e85c'; ctx.fill();
-  ctx.beginPath(); ctx.ellipse(cx + w * 0.34, baseY + 44, w * 0.55, h * 0.26, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#6fd94f'; ctx.fill();
-  /* the door slab itself, rising */
-  const dy = y - open01 * (h + 40);
-  const dg = ctx.createLinearGradient(x, dy, x + w, dy);
-  dg.addColorStop(0, '#fff0b8'); dg.addColorStop(0.5, GOLD_LT); dg.addColorStop(1, GOLD);
-  rr(x, dy, w, h, 46); ctx.fillStyle = dg; ctx.fill();
-  ctx.lineWidth = 9; ctx.strokeStyle = INK; ctx.stroke();
-  /* rivets + inner ring + keyhole */
-  for (let i = 0; i < 8; i++) {
-    const a = i / 8 * Math.PI * 2;
-    circ(cx + Math.cos(a) * w * 0.40, dy + h * 0.46 + Math.sin(a) * h * 0.38, 13, GOLD_LT, 5);
-  }
-  circ(cx, dy + h * 0.46, w * 0.30, null, 10);
-  circ(cx, dy + h * 0.46, w * 0.24, GOLD_LT, 7);
-  circ(cx, dy + h * 0.42, w * 0.055, INK, 0);
-  box(cx - w * 0.035, dy + h * 0.42, w * 0.07, h * 0.13, 12, INK, 0);
+/* ---------- architecture: one-point perspective flooded library ---------- */
+const VP = { x: 640, y: 330 };           // vanishing point
+function backWall(bright) {
+  ctx.fillStyle = lin(0, 0, 0, H, [[0, '#1d6274'], [0.55, '#144a5a'], [1, '#0a2e3a']]);
+  ctx.fillRect(0, 0, W, H);
+  // stone courses on the far wall
+  ctx.save();
+  ctx.strokeStyle = 'rgba(120,190,200,0.10)'; ctx.lineWidth = 2;
+  for (let y = 40; y < 560; y += 46) { ctx.beginPath(); ctx.moveTo(330, y); ctx.lineTo(950, y); ctx.stroke(); }
+  for (let x = 360; x < 950; x += 78) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 560); ctx.stroke(); }
   ctx.restore();
-  rr(x, y, w, h, 46); ctx.lineWidth = 8; ctx.strokeStyle = INK; ctx.stroke();
-}
-
-/* Hero: big teal coat, flowing crimson scarf, poses key|point|cheer. */
-function drawHero(x, y, s, pose) {
-  const bob = Math.sin(S.t * 3) * 4 * s;
-  ctx.save(); ctx.translate(x, y + bob); ctx.scale(s, s);
-  /* scarf tail streaming behind */
-  ctx.beginPath();
-  ctx.moveTo(-6, -168);
-  ctx.quadraticCurveTo(-96, -150 + Math.sin(S.t * 5) * 10, -128, -96);
-  ctx.quadraticCurveTo(-70, -104, -16, -128);
-  ctx.closePath(); ctx.fillStyle = CRIM; ctx.fill();
-  ctx.lineWidth = 6; ctx.strokeStyle = INK; ctx.stroke();
-  /* legs + boots */
-  box(-34, -64, 26, 58, 10, CORAL, 6);
-  box(10, -64, 26, 58, 10, CORAL, 6);
-  box(-42, -14, 40, 16, 7, INK, 0);
-  box(4, -14, 40, 16, 7, INK, 0);
-  /* coat body */
-  ctx.beginPath();
-  ctx.moveTo(-52, -172); ctx.lineTo(52, -172);
-  ctx.lineTo(64, -52); ctx.lineTo(-64, -52);
-  ctx.closePath(); ctx.fillStyle = TEAL; ctx.fill();
-  ctx.lineWidth = 7; ctx.strokeStyle = INK; ctx.stroke();
-  box(-64, -84, 128, 20, 8, GOLD, 5);            /* belt */
-  circ(0, -74, 13, GOLD_LT, 5);                  /* buckle */
-  line(0, -172, 0, -84, INK, 5);
-  circ(-16, -140, 6, GOLD_LT, 3); circ(16, -140, 6, GOLD_LT, 3);
-  /* arms by pose */
-  ctx.lineCap = 'round';
-  if (pose === 'cheer') {
-    line(-46, -158, -96, -238, TEAL, 30); line(46, -158, 96, -238, TEAL, 30);
-    circ(-100, -246, 17, SKIN, 6); circ(100, -246, 17, SKIN, 6);
-  } else if (pose === 'point') {
-    line(-46, -158, -84, -96, TEAL, 30); circ(-88, -90, 16, SKIN, 6);
-    line(46, -158, 116, -196, TEAL, 30); circ(122, -198, 16, SKIN, 6);
-  } else { /* key: both hands up holding the giant key */
-    line(-46, -158, -30, -226, TEAL, 30); line(46, -158, 34, -226, TEAL, 30);
-    circ(-30, -232, 16, SKIN, 6); circ(34, -232, 16, SKIN, 6);
-  }
-  /* head */
-  circ(0, -214, 46, SKIN, 7);
-  ctx.beginPath(); ctx.arc(0, -226, 47, Math.PI * 1.02, Math.PI * 1.98);
-  ctx.lineTo(47, -226); ctx.closePath();
-  ctx.fillStyle = INK; ctx.fill();               /* hair cap */
-  circ(-17, -212, 6, INK, 0); circ(17, -212, 6, INK, 0);
-  ctx.beginPath(); ctx.arc(0, -196, 17, 0.15 * Math.PI, 0.85 * Math.PI);
-  ctx.lineWidth = 6; ctx.strokeStyle = INK; ctx.stroke();
-  circ(-32, -196, 9, CORAL, 0); circ(32, -196, 9, CORAL, 0);
-  /* scarf wrap */
-  box(-40, -178, 80, 24, 12, CRIM, 6);
-  ctx.restore();
-}
-
-/* The giant golden key, held overhead or floating as a prize. */
-function drawKey(x, y, s, rot) {
-  ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.scale(s, s);
-  circ(-58, 0, 34, null, 17);
-  ctx.strokeStyle = GOLD_DK; ctx.lineWidth = 17;
-  ctx.beginPath(); ctx.arc(-58, 0, 34, 0, Math.PI * 2); ctx.stroke();
-  line(-26, 0, 86, 0, GOLD, 20);
-  line(58, 0, 58, 34, GOLD, 17);
-  line(86, 0, 86, 44, GOLD, 17);
-  ctx.restore();
-}
-
-/* ---------- the three mechanisms ---------- */
-/* 1) Combination wheel: giant gold dial, clue digits carved above. */
-function drawWheel(cx, cy, r, active) {
-  box(cx - r - 34, cy - r - 118, (r + 34) * 2, 74, 18, active ? GOLD_LT : WHITE, 7);
-  text('1  COMBINATION', cx, cy - r - 96, 30, INK, 'center', 0);
-  combo.forEach((d, i) => {
-    const bx = cx + (i - 1) * 64;
-    const done = dialLocked[i] !== null;
-    box(bx - 26, cy - r - 78, 52, 40, 10, done ? '#57cc5e' : CREAM, 5);
-    text(String(d), bx, cy - r - 57, 32, done ? WHITE : INK);
-  });
-  /* pedestal */
-  box(cx - 26, cy + r - 6, 52, 96, 10, TEAL, 6);
-  /* dial body */
-  circ(cx, cy, r, GOLD_LT, 9);
-  circ(cx, cy, r * 0.78, GOLD, 7);
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i - dial) * Math.PI / 5;
-    const nx = cx + Math.cos(a) * r * 0.62, ny = cy + Math.sin(a) * r * 0.62;
-    if (i === dial) circ(nx, ny, r * 0.21, CRIM, 6);
-    text(String(i), nx, ny, r * 0.30, i === dial ? WHITE : INK);
-  }
-  /* pointer at top */
-  ctx.beginPath();
-  ctx.moveTo(cx - 20, cy - r - 6); ctx.lineTo(cx + 20, cy - r - 6); ctx.lineTo(cx, cy - r + 30);
-  ctx.closePath(); ctx.fillStyle = CRIM; ctx.fill();
-  ctx.lineWidth = 6; ctx.strokeStyle = INK; ctx.stroke();
-  circ(cx, cy, r * 0.30, TEAL, 7);
-  text(dialPos >= 3 ? '✓' : String(dial), cx, cy, r * 0.36, WHITE);
-}
-
-/* 2) Laser + mirror + crystal: beam bends home at the right angle. */
-function drawMirror(cx, cy, s, active) {
-  box(cx - 190 * s, cy - 250 * s, 380 * s, 62 * s, 16, active ? GOLD_LT : WHITE, 7);
-  text('2  LASER MIRROR', cx, cy - 218 * s, 30 * s, INK);
-  const emitX = cx - 210 * s, emitY = cy - 120 * s;
-  const mirX = cx, mirY = cy + 40 * s;
-  const cryX = cx + 205 * s, cryY = cy - 130 * s;
-  /* emitter cannon */
-  box(emitX - 44 * s, emitY - 34 * s, 76 * s, 68 * s, 14, CRIM, 7);
-  circ(emitX + 34 * s, emitY, 17 * s, GOLD_LT, 6);
-  box(emitX - 16 * s, emitY + 34 * s, 32 * s, 150 * s, 8, TEAL, 6);
-  /* crystal on its pillar */
-  box(cryX - 17 * s, cryY + 52 * s, 34 * s, 190 * s, 8, TEAL, 6);
-  const glow = S.stage > 1 || laserCharge > 0;
-  if (glow) rays(cryX, cryY, 110 * s, 8, GOLD_LT, 0.55);
-  ctx.beginPath();
-  ctx.moveTo(cryX, cryY - 62 * s); ctx.lineTo(cryX + 42 * s, cryY);
-  ctx.lineTo(cryX, cryY + 62 * s); ctx.lineTo(cryX - 42 * s, cryY);
-  ctx.closePath(); ctx.fillStyle = glow ? GOLD_LT : TEAL_LT; ctx.fill();
-  ctx.lineWidth = 7; ctx.strokeStyle = INK; ctx.stroke();
-  star(cryX, cryY, 20 * s, glow ? CRIM : WHITE);
-  /* mirror disc on a stand, tilting with the angle step */
-  box(mirX - 16 * s, mirY + 60 * s, 32 * s, 110 * s, 8, TEAL, 6);
-  ctx.save(); ctx.translate(mirX, mirY); ctx.rotate(mirrorAngle * 0.16);
-  circ(0, 0, 74 * s, SKY, 9);
-  ctx.beginPath(); ctx.ellipse(-20 * s, -24 * s, 34 * s, 16 * s, -0.7, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fill();
-  line(-74 * s, 0, 74 * s, 0, INK, 5);
-  ctx.restore();
-  /* the beam: emitter -> mirror -> wherever the angle sends it */
-  const hit = mirrorAngle === mirrorTarget;
-  const endX = hit ? cryX : mirX + (120 + mirrorAngle * 46) * s;
-  const endY = hit ? cryY : mirY - (210 - Math.abs(mirrorAngle) * 26) * s;
-  const pulse = 0.75 + Math.sin(S.t * 9) * 0.25;
-  ctx.save(); ctx.globalAlpha = pulse;
-  line(emitX + 40 * s, emitY, mirX - 30 * s, mirY - 34 * s, CRIM, 13 * s);
-  line(mirX + 26 * s, mirY - 40 * s, endX, endY, hit ? GOLD : CRIM, 13 * s);
-  line(emitX + 40 * s, emitY, mirX - 30 * s, mirY - 34 * s, WHITE, 4 * s);
-  line(mirX + 26 * s, mirY - 40 * s, endX, endY, WHITE, 4 * s);
-  ctx.restore();
-  circ(endX, endY, (hit ? 26 : 15) * s, hit ? GOLD_LT : CORAL, 5);
-}
-
-/* 3) Colour levers: pull in the clue order shown on the banner. */
-function drawLevers(cx, cy, s, active) {
-  box(cx - 215 * s, cy - 252 * s, 430 * s, 96 * s, 16, active ? GOLD_LT : WHITE, 7);
-  text('3  COLOUR LEVERS', cx, cy - 228 * s, 30 * s, INK);
-  leverOrder.forEach((c, i) => {
-    const bx = cx + (i - 1.5) * 58 * s;
-    circ(bx, cy - 182 * s, 21 * s, LEVER_COLS[c], 5);
-    if (i < leverPos) text('✓', bx, cy - 181 * s, 26 * s, WHITE);
-  });
-  /* machine body */
-  box(cx - 205 * s, cy - 120 * s, 410 * s, 250 * s, 26, GOLD_LT, 8);
-  box(cx - 205 * s, cy - 120 * s, 410 * s, 52 * s, 26, GOLD, 0);
-  for (let i = 0; i < 4; i++) {
-    const lx = cx + (i - 1.5) * 96 * s;
-    const pull = leverPulled[i] > 0 ? Math.sin(Math.min(1, leverPulled[i]) * Math.PI) : 0;
-    box(lx - 30 * s, cy - 34 * s, 60 * s, 128 * s, 26, CREAM, 6);   /* slot */
-    const hy = cy - 6 * s + pull * 74 * s;
-    line(lx, cy + 92 * s, lx, hy, INK, 15 * s);
-    circ(lx, hy, 34 * s, LEVER_COLS[i], 7);
-    circ(lx - 10 * s, hy - 11 * s, 10 * s, 'rgba(255,255,255,0.8)', 0);
-    text(String(i + 1), lx, cy + 116 * s, 26 * s, INK);
+  if (bright > 0) {
+    ctx.fillStyle = rad(VP.x, 250, 40, 620, [[0, 'rgba(255,214,120,' + 0.5 * bright + ')'], [1, 'rgba(255,214,120,0)']]);
+    ctx.fillRect(0, 0, W, H);
   }
 }
-
-/* Top HUD: timer pill, score pill, stage pips, pause/mute hints. */
-function drawHud() {
-  box(24, 18, 252, 62, 31, WHITE, 6);
-  circ(62, 49, 21, S.timeLeft < 30 ? CRIM : TEAL, 5);
-  line(62, 49, 62, 34, WHITE, 6);
-  line(62, 49, 74, 55, WHITE, 6);
-  const mm = Math.floor(Math.max(0, S.timeLeft) / 60);
-  const ss = String(Math.floor(Math.max(0, S.timeLeft) % 60)).padStart(2, '0');
-  text(mm + ':' + ss, 168, 50, 40, S.timeLeft < 30 ? CRIM : INK);
-  box(W - 330, 18, 306, 62, 31, WHITE, 6);
-  star(W - 288, 49, 21, GOLD);
-  text('SCORE ' + S.score, W - 150, 50, 34, INK);
-  /* three stage pips, centre top */
-  for (let i = 0; i < 3; i++) {
-    const px = W / 2 + (i - 1) * 74;
-    circ(px, 49, 27, S.stage > i ? '#57cc5e' : (S.stage === i ? GOLD : WHITE), 6);
-    text(S.stage > i ? '✓' : String(i + 1), px, 50, 30, S.stage >= i ? WHITE : INK);
-  }
-  text('P pause · M mute · R restart', W / 2, H - 26, 22, 'rgba(43,58,94,0.75)');
-  if (S.msg && S.msgT > 0) {
-    box(W / 2 - 380, 596, 760, 58, 29, WHITE, 6);
-    text(S.msg, W / 2, 626, 27, CRIM);
-  } else if (S.view === 'room') {
-    const hints = ['◀ ▶ turn the wheel · ENTER locks the digit',
-      '▲ ▼ tilt the mirror until the laser hits the crystal',
-      'click a lever · keys 1-4 · follow the clue dots', ''];
-    if (hints[S.stage]) {
-      box(W / 2 - 380, 596, 760, 58, 29, WHITE, 6);
-      text(hints[S.stage], W / 2, 626, 29, INK);
+function roseWindow(cx, cy, radOuter, sunrise) {
+  // halo
+  ctx.fillStyle = rad(cx, cy, radOuter * 0.2, radOuter * 2.5,
+    [[0, 'rgba(255,205,105,0.55)'], [0.5, 'rgba(255,170,70,0.18)'], [1, 'rgba(255,170,70,0)']]);
+  ctx.fillRect(cx - radOuter * 2.5, cy - radOuter * 2.5, radOuter * 5, radOuter * 5);
+  // stained glass petals
+  const petalCols = sunrise
+    ? ['#ffd166', '#ff9e4f', '#e0344f', '#f2c14e', '#ff7b54', '#ffe9a8']
+    : ['#e0344f', '#f2c14e', '#1b7a86', '#c9971f', '#a3162e', '#3fd2c0'];
+  for (let ring = 0; ring < 2; ring++) {
+    const n = ring === 0 ? 12 : 8;
+    const rOut = radOuter * (ring === 0 ? 0.97 : 0.58);
+    const rIn = radOuter * (ring === 0 ? 0.60 : 0.24);
+    for (let i = 0; i < n; i++) {
+      const a0 = (i / n) * Math.PI * 2 + ring * 0.26;
+      const a1 = ((i + 1) / n) * Math.PI * 2 + ring * 0.26;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOut, a0, a1);
+      ctx.arc(cx, cy, rIn, a1, a0, true);
+      ctx.closePath();
+      const mid = (a0 + a1) / 2;
+      const gx = cx + Math.cos(mid) * rOut, gy = cy + Math.sin(mid) * rOut;
+      ctx.fillStyle = lin(cx, cy, gx, gy, [[0, '#fff3c4'], [0.45, petalCols[(i + ring * 3) % petalCols.length]], [1, petalCols[(i + ring * 3 + 2) % petalCols.length]]]);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20,10,4,0.85)'; ctx.lineWidth = 4; ctx.stroke();
     }
   }
-  if (S.paused) {
-    ctx.fillStyle = 'rgba(255,247,220,0.82)'; ctx.fillRect(0, 0, W, H);
-    text('PAUSED', W / 2, H / 2 - 30, 92, TEAL, 'center', 12);
-    text('press P to keep escaping', W / 2, H / 2 + 44, 34, INK);
+  circle(cx, cy, radOuter * 0.23, rad(cx - 8, cy - 10, 4, radOuter * 0.24,
+    [[0, '#fffbe8'], [0.55, '#ffd166'], [1, '#e07b2a']]));
+  ctx.strokeStyle = '#1a0e04'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(cx, cy, radOuter * 0.23, 0, Math.PI * 2); ctx.stroke();
+  // tracery rings + spokes
+  ctx.strokeStyle = '#241305';
+  for (const f of [0.99, 0.59, 0.24]) {
+    ctx.lineWidth = f > 0.9 ? 12 : 7;
+    ctx.beginPath(); ctx.arc(cx, cy, radOuter * f, 0, Math.PI * 2); ctx.stroke();
   }
+  ctx.lineWidth = 5;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * radOuter * 0.23, cy + Math.sin(a) * radOuter * 0.23);
+    ctx.lineTo(cx + Math.cos(a) * radOuter * 0.99, cy + Math.sin(a) * radOuter * 0.99);
+    ctx.stroke();
+  }
+  // brass rim highlight
+  ctx.strokeStyle = 'rgba(242,193,78,0.75)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx, cy, radOuter * 1.03, Math.PI * 0.9, Math.PI * 1.85); ctx.stroke();
 }
-
-/* ---------- scenes ---------- */
-function titleBanner(main, sub, col) {
-  box(W / 2 - 470, 26, 940, 118, 34, WHITE, 8);
-  text(main, W / 2, 76, 76, col || CRIM, 'center', 0);
-  text(sub, W / 2, 126, 29, INK);
-}
-
-function sceneCover() {
-  drawRoom();
-  rays(880, 330, 560, 12, '#ffffff', 0.30);
-  drawDoor(880, 612, 430, 470, 0);
-  /* LOCKED tag swinging on the door */
-  ctx.save(); ctx.translate(880, 268); ctx.rotate(Math.sin(S.t * 2.2) * 0.06);
-  box(-138, -40, 276, 80, 20, CRIM, 7);
-  text('🔒 LOCKED!', 0, 2, 46, WHITE);
+function godRays(cx, cy, spread, alpha, t) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI * (0.18 + i * 0.13) + Math.sin(t * 0.3 + i) * 0.012;
+    const len = 780;
+    const wdt = spread * (0.5 + (i % 3) * 0.35);
+    const ex = cx + Math.cos(a) * len, ey = cy + Math.sin(a) * len;
+    const px = Math.cos(a + Math.PI / 2) * wdt, py = Math.sin(a + Math.PI / 2) * wdt;
+    const g = lin(cx, cy, ex, ey, [[0, 'rgba(255,220,140,' + alpha + ')'], [1, 'rgba(255,220,140,0)']]);
+    poly([[cx - px * 0.15, cy - py * 0.15], [cx + px * 0.15, cy + py * 0.15],
+          [ex + px, ey + py], [ex - px, ey - py]], g);
+  }
   ctx.restore();
-  drawHero(330, 640, 1.55, 'key');
-  drawKey(330, 640 - 262 * 1.55, 1.5, Math.sin(S.t * 2) * 0.08);
-  titleBanner('DAWN VAULT', 'ESCAPE ROOM · crack 3 mechanisms before sunrise');
-  /* how-to strip */
-  box(120, 648, 1040, 56, 28, WHITE, 6);
-  text('1 combination wheel   ·   2 laser mirror   ·   3 colour levers      CLICK OR PRESS ENTER',
-    W / 2, 677, 27, CRIM);
 }
-
-function sceneRoom() {
-  drawRoom();
-  drawDoor(1186, 560, 150, 290, S.doorOpen);
-  if (S.stage >= 3) text('OPEN!', 1186, 240, 36, '#57cc5e', 'center', 8);
-  drawWheel(268, 356, 118, S.stage === 0);
-  drawMirror(618, 392, 0.92, S.stage === 1);
-  drawLevers(928, 400, 0.82, S.stage === 2);
-  /* hero stands at the active station, pointing at the puzzle */
-  const spots = [268, 618, 928, 1186];
-  const target = spots[Math.min(3, S.stage)];
-  S.heroX += (target - S.heroX) * 0.06;
-  drawHero(S.heroX, 668, 0.92, S.stage >= 3 ? 'cheer' : 'point');
-  drawHud();
-}
-
-/* Close-up: wheel solved, laser home, door cracking open with light. */
-function sceneClose() {
-  drawRoom();
-  rays(1010, 360, 520, 12, '#ffffff', 0.35);
-  drawDoor(1032, 624, 360, 460, Math.max(S.doorOpen, 0.52));
-  text('IT OPENS…', 1032, 128, 52, CRIM, 'center', 9);
-  drawWheel(300, 380, 150, false);
-  drawMirror(596, 430, 0.78, true);
-  drawHero(120, 676, 1.05, 'point');
-  drawHud();
-}
-
-function spawnConfetti() {
-  const cols = [CRIM, GOLD, TEAL_LT, CORAL, '#7b5cff', '#57cc5e'];
-  for (let i = 0; i < 170; i++) {
-    S.confetti.push({
-      x: rng() * W, y: -30 - rng() * 420,
-      vx: (rng() - 0.5) * 70, vy: 90 + rng() * 150,
-      w: 10 + rng() * 12, h: 6 + rng() * 9,
-      rot: rng() * Math.PI, vr: (rng() - 0.5) * 7,
-      col: cols[i % cols.length],
-    });
+function bookRow(x, y, w, h, lean) {
+  // a shelf of saturated, textured book spines filling [x..x+w] standing on y
+  let bx = x;
+  while (bx < x + w - 8) {
+    const bw = Math.min(R(11, 26), x + w - bx);
+    const bh = h * R(0.78, 1.0);
+    const col = pick(BOOK_COLS);
+    const tilt = lean && rng() < 0.06 ? R(-0.1, 0.1) : 0;
+    ctx.save();
+    ctx.translate(bx + bw / 2, y); ctx.rotate(tilt);
+    ctx.fillStyle = lin(-bw / 2, 0, bw / 2, 0, [[0, 'rgba(0,0,0,0.55)'], [0.25, col], [0.75, col], [1, 'rgba(0,0,0,0.6)']]);
+    ctx.fillRect(-bw / 2, -bh, bw, bh);
+    // gilt bands + title plate
+    ctx.fillStyle = 'rgba(242,193,78,0.9)';
+    ctx.fillRect(-bw / 2 + 2, -bh + 7, bw - 4, 2.4);
+    ctx.fillRect(-bw / 2 + 2, -bh + 13, bw - 4, 1.6);
+    ctx.fillRect(-bw / 2 + 2, -12, bw - 4, 2.4);
+    if (bw > 16) {
+      ctx.fillStyle = 'rgba(247,234,208,0.85)';
+      ctx.fillRect(-bw / 2 + 3.5, -bh + bh * 0.34, bw - 7, bh * 0.2);
+      ctx.fillStyle = 'rgba(60,30,10,0.8)';
+      for (let ly = 0; ly < 3; ly++) ctx.fillRect(-bw / 2 + 5, -bh + bh * 0.38 + ly * 5, bw - 10, 1.8);
+    }
+    ctx.restore();
+    bx += bw + R(0.5, 2.5);
   }
 }
-function drawConfetti(dt) {
-  for (const p of S.confetti) {
-    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
-    if (p.y > H + 30) { p.y = -30; p.x = rng() * W; }
-    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
-    ctx.fillStyle = p.col; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+function bookcaseSide(side, t) {
+  // perspective bookcase wall: side = -1 left, +1 right
+  const xEdge = side < 0 ? -30 : W + 30;
+  const xIn = side < 0 ? 348 : W - 348;
+  const topEdge = -40, topIn = 58, botEdge = 600, botIn = 548;
+  poly([[xEdge, topEdge], [xIn, topIn], [xIn, botIn], [xEdge, botEdge]],
+    lin(xEdge, 0, xIn, 0, side < 0
+      ? [[0, '#3a2110'], [0.7, '#5c3a1c'], [1, '#7d5026']]
+      : [[0, '#7d5026'], [0.3, '#5c3a1c'], [1, '#3a2110']]));
+  const shelves = 5;
+  for (let s = 0; s < shelves; s++) {
+    const f0 = s / shelves, f1 = (s + 1) / shelves;
+    const yEdge = topEdge + (botEdge - topEdge) * f1;
+    const yIn = topIn + (botIn - topIn) * f1;
+    const yEdgeT = topEdge + (botEdge - topEdge) * f0;
+    const yInT = topIn + (botIn - topIn) * f0;
+    // books clipped to the shelf band, drawn upright, scaled by depth
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(xEdge, yEdgeT + 6); ctx.lineTo(xIn, yInT + 6);
+    ctx.lineTo(xIn, yIn); ctx.lineTo(xEdge, yEdge);
+    ctx.closePath(); ctx.clip();
+    const cols = 9;
+    for (let c = 0; c < cols; c++) {
+      const cf = c / cols;
+      const bx = xEdge + (xIn - xEdge) * cf;
+      const bw = Math.abs(xIn - xEdge) / cols;
+      const baseY = yEdge + (yIn - yEdge) * (cf + 1 / cols);
+      const shelfH = (yEdge - yEdgeT) * (1 - cf * 0.32);
+      rng = mulberry(SEED * 131 + s * 17 + c * 7 + (side < 0 ? 3 : 900));
+      bookRow(side < 0 ? bx : bx, baseY, bw, shelfH * 0.92, true);
+    }
+    // depth shading toward the far end + warm bounce near camera
+    ctx.fillStyle = lin(xEdge, 0, xIn, 0, side < 0
+      ? [[0, 'rgba(255,190,90,0.16)'], [1, 'rgba(0,10,16,0.26)']]
+      : [[0, 'rgba(0,10,16,0.26)'], [1, 'rgba(255,190,90,0.16)']]);
+    ctx.fillRect(Math.min(xEdge, xIn), 0, Math.abs(xIn - xEdge), H);
+    ctx.restore();
+    // shelf board with wood grain highlight
+    ctx.strokeStyle = '#120801'; ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.moveTo(xEdge, yEdge); ctx.lineTo(xIn, yIn); ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,140,70,0.55)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(xEdge, yEdge - 5); ctx.lineTo(xIn, yIn - 5); ctx.stroke();
+  }
+  // vertical uprights
+  for (const cf of [0.02, 0.36, 0.68, 0.985]) {
+    const bx = xEdge + (xIn - xEdge) * cf;
+    const yT = topEdge + (topIn - topEdge) * cf;
+    const yB = botEdge + (botIn - botEdge) * cf;
+    ctx.strokeStyle = '#160b03'; ctx.lineWidth = 13 - cf * 6;
+    ctx.beginPath(); ctx.moveTo(bx, yT); ctx.lineTo(bx, yB); ctx.stroke();
+    ctx.strokeStyle = 'rgba(220,160,80,0.4)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(bx + (side < 0 ? 5 : -5), yT); ctx.lineTo(bx + (side < 0 ? 5 : -5), yB); ctx.stroke();
+  }
+  rng = mulberry(SEED * 7919 + 13 + Math.floor(t));
+}
+
+function floodFloor(level, t, reflect) {
+  // level: 0 dry .. 1 brimming. Water plane from horizon to bottom.
+  const horizon = 548 - level * 46;
+  ctx.fillStyle = lin(0, 500, 0, H, [[0, '#175263'], [0.4, '#1b6a7a'], [1, '#0d3d4a']]);
+  poly([[0, 600], [348, 548], [932, 548], [W, 600], [W, H], [0, H]], ctx.fillStyle);
+  // stone floor seams converging to vanishing point
+  ctx.strokeStyle = 'rgba(140,210,215,0.13)'; ctx.lineWidth = 2;
+  for (let i = -5; i <= 5; i++) {
+    ctx.beginPath(); ctx.moveTo(VP.x + i * 46, 548); ctx.lineTo(VP.x + i * 230, H); ctx.stroke();
+  }
+  for (let i = 0; i < 5; i++) {
+    const y = 562 + i * i * 9 + i * 14;
+    ctx.beginPath(); ctx.moveTo(0, y + 26); ctx.lineTo(348, y); ctx.lineTo(932, y); ctx.lineTo(W, y + 26); ctx.stroke();
+  }
+  // water body
+  const wg = lin(0, horizon, 0, H, [[0, 'rgba(63,178,190,0.5)'], [0.35, 'rgba(27,122,134,0.72)'], [1, 'rgba(13,61,74,0.92)']]);
+  poly([[0, horizon + 52], [348, horizon], [932, horizon], [W, horizon + 52], [W, H], [0, H]], wg);
+  // golden reflection column under the rose window
+  if (reflect > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 46; i++) {
+      const f = i / 46;
+      const y = horizon + 8 + f * (H - horizon - 14);
+      const wdt = 60 + f * 330;
+      const wob = Math.sin(t * 2.1 + i * 1.7) * (4 + f * 16);
+      const a = reflect * (0.34 - f * 0.2) * (0.55 + 0.45 * Math.sin(t * 3 + i * 2.3));
+      ctx.fillStyle = 'rgba(255,196,86,' + Math.max(0, a).toFixed(3) + ')';
+      const segW = wdt * (0.35 + 0.4 * Math.abs(Math.sin(i * 12.9898)));
+      rr(VP.x - segW / 2 + wob, y, segW, 3.2 + f * 4, 3); ctx.fill();
+    }
+    // teal sparkle flecks
+    rng = mulberry(SEED * 31 + 7);
+    for (let i = 0; i < 90; i++) {
+      const x = R(30, W - 30), y = R(horizon + 16, H - 8);
+      const tw = 0.25 + 0.55 * Math.abs(Math.sin(t * 2.6 + i * 1.31));
+      ctx.fillStyle = 'rgba(140,240,225,' + (tw * 0.5).toFixed(3) + ')';
+      rr(x, y, R(6, 26), 2.2, 1.5); ctx.fill();
+    }
     ctx.restore();
   }
+  // foam edge at the waterline
+  ctx.strokeStyle = 'rgba(190,245,240,0.5)'; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let x = 348; x <= 932; x += 16) {
+    const y = horizon + Math.sin(t * 2.4 + x * 0.045) * 2.2;
+    if (x === 348) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
 }
-
-function sceneVictory(dt) {
-  /* full sunrise outside the vault */
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#e8faff'); g.addColorStop(0.5, '#fff8c8'); g.addColorStop(1, GOLD_LT);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  rays(W / 2, 430, 900, 16, '#ffffff', 0.38);
-  circ(W / 2, 430, 150, '#fff7ae', 8);
-  ctx.beginPath(); ctx.ellipse(240, 760, 620, 210, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#b8f07a'; ctx.fill();
-  ctx.beginPath(); ctx.ellipse(1060, 780, 640, 230, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#8fe35f'; ctx.fill();
-  line(0, 640, W, 640, 'rgba(34,48,77,0.25)', 5);
-  /* the open door behind, hero free in front */
-  drawDoor(196, 640, 250, 420, 1);
-  drawDoor(1084, 640, 250, 420, 1);
-  drawHero(W / 2, 656, 1.5, 'cheer');
-  drawKey(W / 2 + 190, 300, 1.25, 0.5);
-  titleBanner('ESCAPED!', 'the vault is open and dawn is yours', '#57cc5e');
-  box(W / 2 - 300, 560, 600, 72, 36, WHITE, 7);
-  star(W / 2 - 262, 596, 22, GOLD);
-  text('SCORE ' + S.score + '   ·   TIME LEFT ' + Math.max(0, Math.ceil(S.timeLeft)) + 's',
-    W / 2 + 26, 597, 35, INK);
-  drawConfetti(dt);
+function ironDoor(cx, baseY, w, h, openF, glow) {
+  const x = cx - w / 2, y = baseY - h;
+  // stone arch
+  ctx.fillStyle = lin(x, y, x + w, y, [[0, '#1d3942'], [0.5, '#3a5a63'], [1, '#162e36']]);
+  rr(x - 26, y - 30, w + 52, h + 30, 90); ctx.fill();
+  ctx.strokeStyle = 'rgba(160,220,225,0.25)'; ctx.lineWidth = 3;
+  rr(x - 26, y - 30, w + 52, h + 30, 90); ctx.stroke();
+  // light spilling from the opening
+  if (openF > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const lg = lin(cx, y, cx, baseY, [[0, 'rgba(255,232,170,' + 0.95 * glow + ')'], [1, 'rgba(255,170,70,' + 0.55 * glow + ')']]);
+    rr(x + 6, y + 4, w - 12, h - 4, 70); ctx.fillStyle = lg; ctx.fill();
+    // sunrise disc + horizon inside
+    circle(cx, baseY - h * 0.34, w * 0.21, rad(cx, baseY - h * 0.34, 4, w * 0.22,
+      [[0, '#fffbe8'], [0.7, '#ffd166'], [1, 'rgba(255,150,60,0)']]));
+    ctx.fillStyle = 'rgba(224,90,40,0.4)';
+    ctx.fillRect(x + 6, baseY - h * 0.52, w - 12, h * 0.1);
+    ctx.fillStyle = 'rgba(120,50,20,0.5)';
+    ctx.beginPath();
+    ctx.moveTo(x + 6, baseY);
+    ctx.quadraticCurveTo(cx - w * 0.22, baseY - h * 0.3, cx, baseY - h * 0.17);
+    ctx.quadraticCurveTo(cx + w * 0.24, baseY - h * 0.28, x + w - 6, baseY);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  // two iron leaves, swinging by openF
+  for (const side of [-1, 1]) {
+    const leafW = (w / 2) * (1 - openF * 0.92);
+    const lx = side < 0 ? x : cx + (w / 2 - leafW);
+    const skew = openF * 26 * side;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(lx, y + 26); ctx.lineTo(lx + leafW, y + 26 + skew * 0.4);
+    ctx.lineTo(lx + leafW, baseY); ctx.lineTo(lx, baseY);
+    ctx.closePath(); ctx.clip();
+    ctx.fillStyle = lin(lx, 0, lx + leafW, 0, [[0, '#12242c'], [0.5, '#274b57'], [1, '#0d1e26']]);
+    ctx.fillRect(lx - 4, y, leafW + 8, h);
+    // riveted panels
+    ctx.strokeStyle = 'rgba(242,193,78,0.5)'; ctx.lineWidth = 2.5;
+    for (let p = 0; p < 3; p++) {
+      rr(lx + 14, y + 52 + p * (h - 90) / 3, Math.max(10, leafW - 28), (h - 130) / 3, 10); ctx.stroke();
+    }
+    ctx.fillStyle = '#d9a83c';
+    for (let ry = y + 40; ry < baseY - 16; ry += 44) {
+      circle(lx + 10, ry, 4, '#d9a83c');
+      circle(lx + leafW - 10, ry, 4, '#d9a83c');
+    }
+    ctx.restore();
+    // ring handle
+    if (openF < 0.25) {
+      const hx = side < 0 ? cx - 26 : cx + 26;
+      ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(hx, baseY - h * 0.44, 17, 0, Math.PI * 2); ctx.stroke();
+      circle(hx, baseY - h * 0.44 - 20, 7, '#c9971f');
+    }
+  }
+  if (openF < 0.25) {
+    // great brass lock
+    const ly = baseY - h * 0.52;
+    ctx.fillStyle = rad(cx - 10, ly - 14, 6, 62, [[0, '#ffe9a8'], [0.55, '#c9971f'], [1, '#7a5210']]);
+    rr(cx - 34, ly - 30, 68, 78, 14); ctx.fill();
+    ctx.strokeStyle = '#4a2f05'; ctx.lineWidth = 3; rr(cx - 34, ly - 30, 68, 78, 14); ctx.stroke();
+    circle(cx, ly + 2, 11, '#241305');
+    poly([[cx - 6, ly + 6], [cx + 6, ly + 6], [cx + 10, ly + 30], [cx - 10, ly + 30]], '#241305');
+    ctx.strokeStyle = '#8a6414'; ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.arc(cx, ly - 30, 24, Math.PI, 0); ctx.stroke();
+  }
 }
-
-function sceneLose() {
-  drawRoom();
-  drawDoor(880, 612, 430, 470, 0);
-  ctx.save(); ctx.translate(880, 268); ctx.rotate(-0.05);
-  box(-170, -42, 340, 84, 20, INK, 7);
-  text('STILL LOCKED', 0, 2, 44, GOLD_LT);
+function candle(x, y, s, t, phase) {
+  const fl = Math.sin(t * 9 + phase) * 2.2;
+  ctx.fillStyle = rad(x, y - 26 * s, 2, 66 * s, [[0, 'rgba(255,205,105,0.55)'], [1, 'rgba(255,160,60,0)']]);
+  ctx.fillRect(x - 66 * s, y - 92 * s, 132 * s, 132 * s);
+  ctx.fillStyle = lin(x - 7 * s, 0, x + 7 * s, 0, [[0, '#c9b083'], [0.5, '#f7ead0'], [1, '#a98f5f']]);
+  rr(x - 7 * s, y - 34 * s, 14 * s, 36 * s, 4 * s); ctx.fill();
+  ctx.fillStyle = rad(x + fl * s, y - 46 * s, 1, 15 * s, [[0, '#fffbe8'], [0.45, '#ffd166'], [1, 'rgba(224,90,20,0)']]);
+  ctx.beginPath();
+  ctx.ellipse(x + fl * s, y - 46 * s, 6.5 * s, 14 * s, fl * 0.04, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3a2410';
+  rr(x - 16 * s, y + 1 * s, 32 * s, 6 * s, 3 * s); ctx.fill();
+}
+function brassGlobe(x, y, r, t) {
+  ctx.strokeStyle = '#7a5210'; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(x, y + r); ctx.lineTo(x, y + r + 44); ctx.stroke();
+  poly([[x - 42, y + r + 62], [x + 42, y + r + 62], [x + 20, y + r + 42], [x - 20, y + r + 42]], '#4a2a12');
+  circle(x, y, r, rad(x - r * 0.35, y - r * 0.4, r * 0.1, r * 1.25,
+    [[0, '#ffe9a8'], [0.45, '#c9971f'], [0.8, '#8a6414'], [1, '#4a2f05']]));
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
+  ctx.strokeStyle = 'rgba(74,47,5,0.65)'; ctx.lineWidth = 2.5;
+  for (let i = -2; i <= 2; i++) {
+    ctx.beginPath(); ctx.ellipse(x, y, Math.abs(Math.cos(i * 0.62 + t * 0.05)) * r, r, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x, y + i * r * 0.38, r, r * 0.24, 0, 0, Math.PI); ctx.stroke();
+  }
+  // teal continents
+  ctx.fillStyle = 'rgba(17,80,95,0.85)';
+  for (const [dx, dy, s] of [[-0.42, -0.3, 0.34], [0.3, -0.05, 0.4], [-0.1, 0.45, 0.3], [0.55, 0.42, 0.22]]) {
+    ctx.beginPath();
+    ctx.ellipse(x + dx * r, y + dy * r, s * r, s * r * 0.66, dx * 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
-  drawHero(330, 640, 1.4, 'point');
-  titleBanner('DAWN BROKE…', 'the vault keeps its secret — press R and try again', TEAL);
-  box(W / 2 - 260, 648, 520, 56, 28, CRIM, 6);
-  text('SCORE ' + S.score + '   ·   PRESS R TO RETRY', W / 2, 677, 30, WHITE);
+  ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(x, y, r + 7, Math.PI * 0.65, Math.PI * 1.75); ctx.stroke();
 }
-
-/* ---------- game logic ---------- */
-function say(msg) { S.msg = msg; S.msgT = 2.4; }
-
-function solveStage(next, msg) {
-  S.stage = next;
-  S.score += 1000;
-  sGood();
-  say(msg);
-  if (next === 3) {
-    S.score += Math.max(0, Math.ceil(S.timeLeft)) * 10;
-    S.view = 'victory';
-    spawnConfetti();
-    sFanfare();
+function spiralStair(x, baseY, scale, t) {
+  ctx.strokeStyle = '#0d1e26'; ctx.lineWidth = 10 * scale;
+  ctx.beginPath(); ctx.moveTo(x, baseY); ctx.lineTo(x, baseY - 330 * scale); ctx.stroke();
+  for (let i = 0; i < 13; i++) {
+    const f = i / 12;
+    const y = baseY - f * 315 * scale;
+    const dir = Math.sin(f * Math.PI * 2.2 + 0.6);
+    const len = (86 - f * 26) * scale;
+    const ex = x + dir * len;
+    poly([[x, y], [ex, y - 7 * scale], [ex, y + 3 * scale], [x, y + 9 * scale]],
+      lin(x, y, ex, y, [[0, '#274b57'], [1, '#12242c']]));
+    ctx.strokeStyle = 'rgba(242,193,78,0.65)'; ctx.lineWidth = 2.4 * scale;
+    ctx.beginPath(); ctx.moveTo(x, y - 34 * scale); ctx.lineTo(ex, y - 40 * scale); ctx.stroke();
+    ctx.lineWidth = 2 * scale;
+    ctx.beginPath(); ctx.moveTo(ex, y - 4 * scale); ctx.lineTo(ex, y - 40 * scale); ctx.stroke();
   }
 }
-
-function turnDial(d) {
-  if (S.stage !== 0) return;
-  dial = (dial + d + 10) % 10;
-  sClick();
+function towerClock(x, y, r, minutes) {
+  circle(x, y, r + 9, rad(x - 8, y - 10, 6, r + 12, [[0, '#ffe9a8'], [0.6, '#c9971f'], [1, '#7a5210']]));
+  circle(x, y, r, rad(x - r * 0.3, y - r * 0.35, 4, r * 1.2, [[0, '#fdf6e0'], [1, '#d9c48f']]));
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2;
+    ctx.strokeStyle = '#4a2f05'; ctx.lineWidth = i % 3 === 0 ? 4.5 : 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8);
+    ctx.lineTo(x + Math.cos(a) * r * 0.93, y + Math.sin(a) * r * 0.93);
+    ctx.stroke();
+  }
+  const ma = -Math.PI / 2 + (minutes % 60) / 60 * Math.PI * 2;
+  const ha = -Math.PI / 2 + ((minutes / 60) % 12) / 12 * Math.PI * 2;
+  ctx.strokeStyle = '#241305'; ctx.lineCap = 'round';
+  ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(ha) * r * 0.52, y + Math.sin(ha) * r * 0.52); ctx.stroke();
+  ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(ma) * r * 0.78, y + Math.sin(ma) * r * 0.78); ctx.stroke();
+  circle(x, y, 6, '#a3162e');
 }
-function lockDial() {
+function dustMotes(t, n, gold) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  rng = mulberry(SEED * 97 + 5);
+  for (let i = 0; i < n; i++) {
+    const bx = R(60, W - 60), by = R(40, 600), s = R(1, 3.4);
+    const x = bx + Math.sin(t * 0.35 + i * 1.7) * 22;
+    const y = by + Math.cos(t * 0.22 + i * 2.3) * 14 - (t * 4 + i * 13) % 40;
+    const a = 0.16 + 0.5 * Math.abs(Math.sin(t * 1.4 + i));
+    ctx.fillStyle = gold ? 'rgba(255,214,120,' + a.toFixed(3) + ')' : 'rgba(190,240,235,' + (a * 0.7).toFixed(3) + ')';
+    circle(x, y, s, ctx.fillStyle);
+  }
+  ctx.restore();
+}
+
+/* ---------- HUD: one clean top bar, nothing overlaps ---------- */
+function panel(x, y, w, h, r, alpha) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 5;
+  ctx.fillStyle = 'rgba(4,26,34,' + (alpha == null ? 0.88 : alpha) + ')';
+  rr(x, y, w, h, r); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(242,193,78,0.75)'; ctx.lineWidth = 2;
+  rr(x, y, w, h, r); ctx.stroke();
+  ctx.strokeStyle = 'rgba(242,193,78,0.28)'; ctx.lineWidth = 1;
+  rr(x + 5, y + 5, w - 10, h - 10, Math.max(2, r - 4)); ctx.stroke();
+}
+function fmtTime(sec) {
+  sec = Math.max(0, Math.ceil(sec));
+  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+}
+function hud(state) {
+  panel(28, 22, 1224, 62, 16, 0.86);
+  text('THE DROWNING ARCHIVE', 52, 54, 25, PAL.gold3, 'left', 700, undefined, 2);
+  const stages = ['I · COMBINATION', 'II · LASER MIRROR', 'III · FOUR LEVERS'];
+  for (let i = 0; i < 3; i++) {
+    const x = 440 + i * 174;
+    const done = state.stage > i || state.won;
+    const active = state.stage === i && !state.won;
+    ctx.fillStyle = done ? 'rgba(63,210,192,0.22)' : active ? 'rgba(242,193,78,0.24)' : 'rgba(255,255,255,0.06)';
+    rr(x, 34, 168, 38, 19); ctx.fill();
+    ctx.strokeStyle = done ? PAL.aqua : active ? PAL.gold2 : 'rgba(247,234,208,0.35)';
+    ctx.lineWidth = 2; rr(x, 34, 168, 38, 19); ctx.stroke();
+    text((done ? '✓ ' : '') + stages[i], x + 84, 54, 14, done ? '#b8fff2' : active ? PAL.gold3 : 'rgba(247,234,208,0.65)', 'center', 700, undefined, 0.5);
+  }
+  const urgent = state.timeLeft <= 30 && !state.won;
+  text('⏱ ' + fmtTime(state.timeLeft), 1062, 54, 27, urgent ? '#ff8fa3' : PAL.cream, 'center', 700, 'Georgia, serif');
+  text('SCORE ' + state.score, 1188, 54, 19, PAL.gold2, 'center', 700, undefined, 1);
+  // water gauge, bottom-left, clear of the action
+  panel(28, 646, 252, 52, 14, 0.82);
+  text('WATER', 48, 673, 15, PAL.aqua, 'left', 700, undefined, 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.12)'; rr(118, 660, 140, 24, 12); ctx.fill();
+  const wf = Math.min(1, state.water);
+  ctx.fillStyle = lin(118, 0, 258, 0, [[0, PAL.teal3], [1, wf > 0.75 ? PAL.crim2 : PAL.aqua]]);
+  if (wf > 0.02) { rr(118, 660, 140 * wf, 24, 12); ctx.fill(); }
+}
+function roomScene(t, opt) {
+  // opt: {water, doorOpen, sunrise, reflect, bright}
+  rng = mulberry(SEED * 7919 + 13);
+  backWall(opt.bright);
+  roseWindow(640, 218, 148, opt.sunrise);
+  godRays(640, 218, 46, opt.sunrise ? 0.16 : 0.11, t);
+  bookcaseSide(-1, t);
+  bookcaseSide(1, t);
+  // ceiling beams converging
+  ctx.strokeStyle = 'rgba(16,8,2,0.85)'; ctx.lineWidth = 16;
+  for (const fx of [120, 420, 860, 1160]) {
+    ctx.beginPath(); ctx.moveTo(fx, -10); ctx.lineTo(640 + (fx - 640) * 0.24, 66); ctx.stroke();
+  }
+  ironDoor(640, 552, 252, 268, opt.doorOpen, opt.sunrise ? 1 : 0.75);
+  floodFloor(opt.water, t, opt.reflect);
+  // foreground props anchor the depth: globe right, spiral left, clock
+  spiralStair(196, 618, 0.92, t);
+  brassGlobe(1086, 452, 84, t);
+  towerClock(1016, 186, 46, 11 * 60 + 47);
+  candle(330, 596, 1.15, t, 1.3);
+  candle(366, 612, 0.85, t, 4.1);
+  candle(946, 604, 1.0, t, 2.6);
+  // floating books on the flood
+  rng = mulberry(SEED * 53 + 9);
+  for (let i = 0; i < 7; i++) {
+    const x = R(180, 1100), y = R(586, 688), s = R(0.7, 1.5);
+    if (Math.abs(x - 640) < 120 && y < 640) continue;
+    ctx.save();
+    ctx.translate(x, y + Math.sin(t * 1.8 + i * 2.1) * 3); ctx.rotate(R(-0.24, 0.24));
+    ctx.fillStyle = pick(BOOK_COLS);
+    rr(-26 * s, -7 * s, 52 * s, 14 * s, 3 * s); ctx.fill();
+    ctx.fillStyle = 'rgba(247,234,208,0.92)';
+    rr(-23 * s, -5 * s, 46 * s, 10 * s, 2 * s); ctx.fill();
+    ctx.strokeStyle = 'rgba(90,60,30,0.6)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(0, -5 * s); ctx.lineTo(0, 5 * s); ctx.stroke();
+    ctx.restore();
+  }
+  dustMotes(t, 70, opt.sunrise);
+}
+function drawCover(state, t) {
+  roomScene(t, { water: 0.72, doorOpen: 0, sunrise: false, reflect: 1, bright: 0.8 });
+  // title block on a dark scrim so letters never fight the glass
+  const scrim = lin(0, 84, 0, 300, [[0, 'rgba(3,19,26,0)'], [0.35, 'rgba(3,19,26,0.62)'], [0.8, 'rgba(3,19,26,0.55)'], [1, 'rgba(3,19,26,0)']]);
+  ctx.fillStyle = scrim; ctx.fillRect(190, 84, 900, 216);
+  text('· AN ESCAPE ROOM IN A FLOODED CATHEDRAL LIBRARY ·', 640, 122, 17, PAL.aqua, 'center', 700, undefined, 3);
+  glowText('THE DROWNING', 640, 176, 76, PAL.gold3, 'rgba(242,193,78,0.85)', 'center', 4);
+  glowText('ARCHIVE', 640, 248, 76, '#ffffff', 'rgba(63,210,192,0.8)', 'center', 14);
+  // warning ribbon
+  panel(408, 596, 464, 58, 29, 0.9);
+  ctx.fillStyle = PAL.crim2; circle(452, 625, 13, PAL.crim2);
+  text('!', 452, 626, 19, '#ffffff', 'center', 900, 'Arial, sans-serif');
+  glowText('THE WATER IS RISING', 648, 618, 27, '#ffd9de', 'rgba(224,52,79,0.8)', 'center', 3);
+  text('3 mechanisms · 180 seconds · one iron door', 648, 642, 16.5, PAL.parchment, 'center', 400, 'Georgia, serif');
+  panel(1096, 92, 144, 52, 26, 0.85);
+  text('⏱ 3:00', 1168, 119, 28, PAL.cream, 'center', 700);
+  lightLift();
+  vignette(0.5);
+}
+
+/* ---------- mechanism I: the great brass combination wheel ---------- */
+const CODE = [7, 3, 9];
+function brassWheel(cx, cy, r, digits, t, solved) {
+  ctx.fillStyle = rad(cx, cy, r * 0.4, r * 1.45, [[0, 'rgba(255,205,105,0.34)'], [1, 'rgba(255,205,105,0)']]);
+  ctx.fillRect(cx - r * 1.45, cy - r * 1.45, r * 2.9, r * 2.9);
+  // toothed outer ring
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(Math.sin(t * 0.4) * 0.02);
+  for (let i = 0; i < 36; i++) {
+    const a = i / 36 * Math.PI * 2;
+    ctx.save(); ctx.rotate(a);
+    ctx.fillStyle = i % 2 ? '#8a6414' : '#c9971f';
+    rr(r * 0.94, -r * 0.045, r * 0.13, r * 0.09, 4); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+  circle(cx, cy, r, rad(cx - r * 0.35, cy - r * 0.4, r * 0.1, r * 1.3,
+    [[0, '#ffe9a8'], [0.4, '#e0aa34'], [0.75, '#9a6d16'], [1, '#5c3d08']]));
+  // engraved rings + numerals
+  ctx.strokeStyle = 'rgba(74,47,5,0.8)';
+  for (const f of [0.97, 0.8, 0.52]) { ctx.lineWidth = f > 0.9 ? 5 : 3; ctx.beginPath(); ctx.arc(cx, cy, r * f, 0, Math.PI * 2); ctx.stroke(); }
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i / 10 * Math.PI * 2;
+    text(String(i), cx + Math.cos(a) * r * 0.885, cy + Math.sin(a) * r * 0.885, r * 0.115, '#3a2504', 'center', 700);
+    ctx.strokeStyle = 'rgba(74,47,5,0.75)'; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r * 0.79, cy + Math.sin(a) * r * 0.79);
+    ctx.lineTo(cx + Math.cos(a) * r * 0.83, cy + Math.sin(a) * r * 0.83);
+    ctx.stroke();
+  }
+  // spokes
+  ctx.strokeStyle = 'rgba(92,61,8,0.85)'; ctx.lineWidth = r * 0.055; ctx.lineCap = 'round';
+  for (let i = 0; i < 5; i++) {
+    const a = i / 5 * Math.PI * 2 + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r * 0.2, cy + Math.sin(a) * r * 0.2);
+    ctx.lineTo(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78);
+    ctx.stroke();
+  }
+  // three digit drums in the hub
+  circle(cx, cy, r * 0.5, rad(cx - 20, cy - 26, 8, r * 0.55, [[0, '#17434f'], [1, '#041a22']]));
+  ctx.strokeStyle = solved ? PAL.aqua : PAL.gold2; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2); ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    const dx = cx + (i - 1) * r * 0.3;
+    ctx.fillStyle = lin(dx, cy - r * 0.2, dx, cy + r * 0.2, [[0, '#5c3d08'], [0.28, '#f2c14e'], [0.72, '#c9971f'], [1, '#5c3d08']]);
+    rr(dx - r * 0.125, cy - r * 0.21, r * 0.25, r * 0.42, 12); ctx.fill();
+    ctx.strokeStyle = '#2a1a03'; ctx.lineWidth = 3; rr(dx - r * 0.125, cy - r * 0.21, r * 0.25, r * 0.42, 12); ctx.stroke();
+    text(String((digits[i] + 9) % 10), dx, cy - r * 0.145, r * 0.13, 'rgba(58,37,4,0.55)', 'center', 700);
+    glowText(String(digits[i]), dx, cy, r * 0.27, '#241305', 'rgba(255,233,168,0.9)', 'center');
+    text(String((digits[i] + 1) % 10), dx, cy + r * 0.145, r * 0.13, 'rgba(58,37,4,0.55)', 'center', 700);
+    // chevrons above/below each drum (click targets)
+    ctx.fillStyle = PAL.gold3;
+    poly([[dx - 15, cy - r * 0.3], [dx + 15, cy - r * 0.3], [dx, cy - r * 0.385]], PAL.gold3);
+    poly([[dx - 15, cy + r * 0.3], [dx + 15, cy + r * 0.3], [dx, cy + r * 0.385]], PAL.gold3);
+  }
+  if (solved) glowText('UNLOCKED ✓', cx, cy + r * 0.68, 30, '#b8fff2', 'rgba(63,210,192,0.9)', 'center', 3);
+}
+function drawPlay(state, t) {
+  rng = mulberry(SEED * 7919 + 13);
+  backWall(0.45);
+  roseWindow(1064, 238, 104, false);
+  bookcaseSide(-1, t);
+  // dark right wall panel behind the clue plaque
+  ctx.fillStyle = lin(880, 0, W, 0, [[0, 'rgba(4,22,29,0.25)'], [1, 'rgba(4,22,29,0.88)']]);
+  ctx.fillRect(880, 0, W - 880, H);
+  floodFloor(0.62, t, 0.55);
+  brassWheel(468, 404, 238, state.digits, t, state.stage > 0);
+  candle(150, 622, 1.2, t, 0.7);
+  candle(796, 632, 1.0, t, 3.2);
+  // clue plaque — every line inside the frame
+  panel(876, 372, 356, 252, 20, 0.92);
+  text('✦ THE ARCHIVIST’S CLUE ✦', 1054, 408, 19, PAL.gold2, 'center', 700, undefined, 1);
+  ctx.strokeStyle = 'rgba(242,193,78,0.55)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(916, 432); ctx.lineTo(1192, 432); ctx.stroke();
+  text('“Seven candles guard the stair,', 1054, 464, 21, PAL.cream, 'center', 400, 'Georgia, serif');
+  text('three bells toll beneath the rose,', 1054, 496, 21, PAL.cream, 'center', 400, 'Georgia, serif');
+  text('nine drowned saints watch the door.”', 1054, 528, 21, PAL.cream, 'center', 400, 'Georgia, serif');
+  text('Click ▲▼ on each drum · ENTER to try', 1054, 574, 16.5, PAL.aqua, 'center', 700, 'Arial, sans-serif');
+  text(state.msg, 1054, 602, 16.5, state.msgBad ? '#ff8fa3' : '#b8fff2', 'center', 700, 'Arial, sans-serif');
+  hud(state);
+  lightLift();
+  vignette(0.42);
+}
+/* ---------- mechanisms II + III: laser mirror, crystal, levers ---------- */
+const LEVER_COLS = ['#e0344f', '#f2c14e', '#1b9aaa', '#8b5cf6'];
+const LEVER_NAMES = ['CRIMSON', 'GOLD', 'TEAL', 'VIOLET'];
+const LEVER_ORDER = [1, 0, 2, 3]; // gold, crimson, teal, violet
+function crystal(x, y, s, lit, t) {
+  ctx.fillStyle = rad(x, y, 4, 120 * s, [[0, lit ? 'rgba(140,255,240,0.75)' : 'rgba(63,210,192,0.28)'], [1, 'rgba(63,210,192,0)']]);
+  ctx.fillRect(x - 120 * s, y - 120 * s, 240 * s, 240 * s);
+  const pts = [[x, y - 92 * s], [x + 44 * s, y - 18 * s], [x + 26 * s, y + 78 * s], [x - 26 * s, y + 78 * s], [x - 44 * s, y - 18 * s]];
+  poly(pts, lin(x - 44 * s, y, x + 44 * s, y, [[0, '#0e5a66'], [0.42, lit ? '#b8fff2' : '#3fd2c0'], [0.62, '#1b9aaa'], [1, '#07333d']]));
+  poly([[x, y - 92 * s], [x + 44 * s, y - 18 * s], [x, y + 30 * s]], 'rgba(255,255,255,0.4)');
+  poly([[x, y - 92 * s], [x - 44 * s, y - 18 * s], [x, y + 30 * s]], 'rgba(255,255,255,0.16)');
+  ctx.strokeStyle = lit ? '#eafffb' : 'rgba(184,255,242,0.8)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath(); ctx.stroke();
+  if (lit) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2 + t * 0.7;
+      ctx.strokeStyle = 'rgba(184,255,242,0.75)'; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(a) * 58 * s, y + Math.sin(a) * 58 * s);
+      ctx.lineTo(x + Math.cos(a) * 92 * s, y + Math.sin(a) * 92 * s);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // brass claw stand
+  ctx.strokeStyle = '#c9971f'; ctx.lineWidth = 7 * s; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - 34 * s, y + 104 * s); ctx.quadraticCurveTo(x, y + 66 * s, x + 34 * s, y + 104 * s); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x, y + 92 * s); ctx.lineTo(x, y + 140 * s); ctx.stroke();
+  poly([[x - 46 * s, y + 156 * s], [x + 46 * s, y + 156 * s], [x + 26 * s, y + 138 * s], [x - 26 * s, y + 138 * s]], '#4a2a12');
+}
+function lever(x, baseY, col, pulled, label, t) {
+  ctx.fillStyle = lin(x - 34, baseY - 118, x + 34, baseY, [[0, '#274b57'], [1, '#0d1e26']]);
+  rr(x - 34, baseY - 96, 68, 96, 12); ctx.fill();
+  ctx.strokeStyle = 'rgba(242,193,78,0.6)'; ctx.lineWidth = 2.5; rr(x - 34, baseY - 96, 68, 96, 12); ctx.stroke();
+  ctx.strokeStyle = '#04141a'; ctx.lineWidth = 11; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x, baseY - 14); ctx.lineTo(x, baseY - 82); ctx.stroke();
+  const ang = pulled ? 0.62 : -0.62;
+  const hx = x + Math.sin(ang) * 66, hy = baseY - 44 - Math.cos(ang) * 50;
+  ctx.strokeStyle = '#d9a83c'; ctx.lineWidth = 11;
+  ctx.beginPath(); ctx.moveTo(x, baseY - 44); ctx.lineTo(hx, hy); ctx.stroke();
+  circle(x, baseY - 44, 13, rad(x - 4, baseY - 48, 2, 15, [[0, '#ffe9a8'], [1, '#7a5210']]));
+  circle(hx, hy, 24, rad(hx - 8, hy - 9, 3, 27, [[0, '#ffffff'], [0.35, col], [1, 'rgba(0,0,0,0.55)']]));
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(hx, hy, 24, 0, Math.PI * 2); ctx.stroke();
+  if (pulled) {
+    ctx.fillStyle = rad(hx, hy, 4, 62, [[0, col + 'aa'], [1, 'rgba(0,0,0,0)']]);
+    ctx.fillRect(hx - 62, hy - 62, 124, 124);
+  }
+  text(label, x, baseY + 24, 15, PAL.parchment, 'center', 700, 'Arial, sans-serif', 1.5);
+}
+function drawMech(state, t) {
+  roomScene(t, { water: 0.34, doorOpen: 0.42, sunrise: false, reflect: 0.9, bright: 0.9 });
+  // laser: emitter (left) -> mirror (centre-left) -> crystal (right of door)
+  const emit = { x: 118, y: 272 }, mir = { x: 430, y: 338 }, cry = { x: 900, y: 300 };
+  const hit = Math.abs(state.mirror - 42) <= 4;
+  const missY = cry.y + (state.mirror - 42) * 9;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  for (const [wdt, col] of [[13, 'rgba(224,52,79,0.22)'], [6, 'rgba(255,90,115,0.55)'], [2.6, '#ffe3e8']]) {
+    ctx.strokeStyle = col; ctx.lineWidth = wdt;
+    ctx.beginPath(); ctx.moveTo(emit.x, emit.y); ctx.lineTo(mir.x, mir.y);
+    ctx.lineTo(cry.x, hit ? cry.y - 6 : missY); ctx.stroke();
+  }
+  ctx.restore();
+  // emitter turret
+  circle(emit.x, emit.y, 34, rad(emit.x - 10, emit.y - 12, 4, 38, [[0, '#5a7d87'], [1, '#12242c']]));
+  circle(emit.x, emit.y, 15, rad(emit.x, emit.y, 1, 16, [[0, '#fff'], [0.5, '#ff5a73'], [1, '#a3162e']]));
+  ctx.strokeStyle = '#c9971f'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(emit.x, emit.y, 34, 0, Math.PI * 2); ctx.stroke();
+  text('BEAM', emit.x, emit.y + 58, 15, PAL.parchment, 'center', 700, 'Arial, sans-serif', 2);
+  // tilting mirror on a brass stand
+  const ma = (state.mirror - 90) * Math.PI / 180;
+  ctx.strokeStyle = '#7a5210'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(mir.x, mir.y + 26); ctx.lineTo(mir.x, mir.y + 128); ctx.stroke();
+  poly([[mir.x - 44, mir.y + 146], [mir.x + 44, mir.y + 146], [mir.x + 24, mir.y + 126], [mir.x - 24, mir.y + 126]], '#4a2a12');
+  ctx.save(); ctx.translate(mir.x, mir.y); ctx.rotate(ma + Math.PI / 4);
+  ctx.fillStyle = lin(-58, 0, 58, 0, [[0, '#8fb8c4'], [0.45, '#eafcff'], [0.6, '#b8e6f2'], [1, '#5a7d87']]);
+  rr(-58, -11, 116, 22, 10); ctx.fill();
+  ctx.strokeStyle = '#c9971f'; ctx.lineWidth = 5; rr(-58, -11, 116, 22, 10); ctx.stroke();
+  ctx.restore();
+  text('MIRROR ' + Math.round(state.mirror) + '°', mir.x, mir.y + 168, 16, PAL.gold3, 'center', 700, 'Arial, sans-serif', 1);
+  crystal(cry.x, cry.y, 1.05, hit || state.stage > 1, t);
+  text(hit || state.stage > 1 ? 'CRYSTAL LIT ✓' : 'AIM AT THE CRYSTAL', cry.x, cry.y + 192, 16,
+    hit || state.stage > 1 ? '#b8fff2' : PAL.parchment, 'center', 700, 'Arial, sans-serif', 1);
+  // four levers along the bottom, clear of the water gauge
+  panel(372, 514, 640, 188, 20, 0.8);
+  text(state.stage >= 2 ? 'ORDER OF THE ROSE:  GOLD → CRIMSON → TEAL → VIOLET'
+                        : 'THE LEVERS WAKE WHEN THE CRYSTAL BURNS',
+    692, 533, 15.5, PAL.gold3, 'center', 700, 'Arial, sans-serif', 0.5);
+  for (let i = 0; i < 4; i++) {
+    lever(472 + i * 148, 654, LEVER_COLS[i], state.levers[i], LEVER_NAMES[i], t);
+  }
+  hud(state);
+  lightLift();
+  vignette(0.4);
+}
+function drawVictory(state, t) {
+  roomScene(t, { water: 0.12, doorOpen: 1, sunrise: true, reflect: 1.25, bright: 1.25 });
+  // gold confetti rain
+  ctx.save();
+  rng = mulberry(SEED * 71 + 3);
+  for (let i = 0; i < 130; i++) {
+    const x = R(30, W - 30);
+    const y = (R(0, H) + t * R(36, 84)) % H;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(t * R(1, 3) + i);
+    ctx.fillStyle = pick(['#f2c14e', '#ffe9a8', '#e0344f', '#3fd2c0', '#ffffff']);
+    ctx.fillRect(-5, -2.5, 10, 5);
+    ctx.restore();
+  }
+  ctx.restore();
+  const scrim = lin(0, 96, 0, 330, [[0, 'rgba(3,19,26,0)'], [0.4, 'rgba(3,19,26,0.58)'], [1, 'rgba(3,19,26,0)']]);
+  ctx.fillStyle = scrim; ctx.fillRect(240, 96, 800, 234);
+  text('· THE ARCHIVE RELEASES YOU ·', 640, 140, 18, PAL.aqua, 'center', 700, undefined, 3);
+  glowText('ESCAPED!', 640, 216, 104, '#ffffff', 'rgba(242,193,78,0.95)', 'center', 6);
+  panel(388, 580, 504, 96, 24, 0.92);
+  text('TIME LEFT  ' + fmtTime(state.timeLeft) + '      SCORE  ' + state.score, 640, 612, 27, PAL.gold3, 'center', 700, undefined, 1);
+  text('★★★  Master of the Drowning Archive  ★★★', 640, 648, 19, PAL.parchment, 'center', 400, 'Georgia, serif');
+  lightLift();
+  vignette(0.38);
+}
+
+/* ---------- game state, audio, input ---------- */
+function freshState() {
+  return {
+    stage: 0, digits: [0, 0, 0], mirror: 18, levers: [false, false, false, false],
+    leverStep: 0, timeLeft: 180, score: 0, water: 0.18, won: false, lost: false,
+    paused: false, muted: false, msg: 'The wheel awaits its numbers…', msgBad: false,
+    started: false
+  };
+}
+let S = freshState();
+if (SHOT === 'cover') { S.water = 0.72; }
+if (SHOT === 'play') { S.digits = [7, 3, 9]; S.timeLeft = 164; S.score = 250; S.water = 0.42; S.msg = 'Seven… three… nine. Try the wheel!'; }
+if (SHOT === 'mech') {
+  S.stage = 2; S.digits = [7, 3, 9]; S.mirror = 42; S.timeLeft = 96; S.score = 1450;
+  S.water = 0.55; S.levers = [false, true, false, false]; S.leverStep = 1;
+}
+if (SHOT === 'victory') {
+  S.stage = 3; S.won = true; S.digits = [7, 3, 9]; S.mirror = 42;
+  S.levers = [true, true, true, true]; S.timeLeft = 73; S.score = 3280; S.water = 0.12;
+}
+let AC = null;
+function beep(freq, dur, type, vol, slide) {
+  if (S.muted) return;
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, AC.currentTime + dur);
+    g.gain.setValueAtTime(vol || 0.12, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(); o.stop(AC.currentTime + dur);
+  } catch (e) { /* audio is decoration */ }
+}
+const sfx = {
+  click: () => beep(880, 0.07, 'triangle', 0.1),
+  turn: () => beep(320, 0.09, 'square', 0.05, 210),
+  bad: () => beep(140, 0.28, 'sawtooth', 0.1, 90),
+  good: () => { beep(660, 0.16, 'triangle', 0.14); setTimeout(() => beep(990, 0.22, 'triangle', 0.14), 110); },
+  lever: () => beep(190, 0.18, 'square', 0.09, 420),
+  win: () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.4, 'triangle', 0.15), i * 150))
+};
+function tryCode() {
   if (S.stage !== 0) return;
-  if (dial === combo[dialPos]) {
-    dialLocked[dialPos] = dial;
-    dialPos++;
-    S.score += 150;
-    sGood();
-    if (dialPos >= 3) solveStage(1, 'WHEEL CRACKED! Now bend the laser.');
-    else say('Click! Digit ' + dialPos + ' of 3 locked.');
+  if (S.digits.every((d, i) => d === CODE[i])) {
+    S.stage = 1; S.score += 600; S.msgBad = false;
+    S.msg = 'The wheel groans open — aim the beam!';
+    sfx.good();
   } else {
-    S.mistakes++; S.score = Math.max(0, S.score - 50);
-    S.shake = 0.35; sBad();
-    say('Clunk… wrong digit. Read the clue above the wheel.');
+    S.timeLeft = Math.max(0, S.timeLeft - 5); S.msgBad = true;
+    S.msg = 'Wrong numbers. The water rises… (−5s)';
+    sfx.bad();
   }
-}
-function tiltMirror(d) {
-  if (S.stage !== 1) return;
-  mirrorAngle = Math.max(-3, Math.min(3, mirrorAngle + d));
-  sClick();
-  if (mirrorAngle !== mirrorTarget) laserCharge = 0;
 }
 function pullLever(i) {
-  if (S.stage !== 2) return;
-  leverPulled[i] = 0.001;
-  if (i === leverOrder[leverPos]) {
-    leverPos++;
-    S.score += 150;
-    sGood();
-    if (leverPos >= 4) solveStage(3, 'THE VAULT DOOR SWINGS OPEN!');
-    else say(LEVER_NAMES[i] + ' lever clunks home. ' + (4 - leverPos) + ' to go.');
-  } else {
-    leverPos = 0;
-    S.mistakes++; S.score = Math.max(0, S.score - 50);
-    S.shake = 0.35; sBad();
-    say('Buzz! Wrong order — the levers reset. Follow the clue dots.');
-  }
-}
-
-function startGame() {
-  if (S.view === 'cover' || S.view === 'lose' || S.view === 'victory') {
-    S.view = 'room';
-    say('Crack the combination: turn with ◀ ▶, lock with ENTER.');
-    sClick();
-  }
-}
-function restart() { location.search = SHOT ? '?shot=' + SHOT + '&seed=' + SEED : ''; }
-
-addEventListener('keydown', (e) => {
-  const k = e.key;
-  if (k === 'p' || k === 'P') { S.paused = !S.paused; return; }
-  if (k === 'm' || k === 'M') { S.muted = !S.muted; say(S.muted ? 'Sound off' : 'Sound on'); return; }
-  if (k === 'r' || k === 'R') { restart(); return; }
-  if (S.paused) return;
-  if (S.view !== 'room') {
-    if (k === 'Enter' || k === ' ') startGame();
-    return;
-  }
-  if (S.stage === 0) {
-    if (k === 'ArrowLeft' || k === 'a' || k === 'A') turnDial(-1);
-    else if (k === 'ArrowRight' || k === 'd' || k === 'D') turnDial(1);
-    else if (k === 'Enter' || k === ' ') lockDial();
-  } else if (S.stage === 1) {
-    if (k === 'ArrowUp' || k === 'w' || k === 'W') tiltMirror(1);
-    else if (k === 'ArrowDown' || k === 's' || k === 'S') tiltMirror(-1);
-    else if (k === 'ArrowLeft' || k === 'a' || k === 'A') tiltMirror(-1);
-    else if (k === 'ArrowRight' || k === 'd' || k === 'D') tiltMirror(1);
-  } else if (S.stage === 2) {
-    const n = parseInt(k, 10);
-    if (n >= 1 && n <= 4) pullLever(n - 1);
-  }
-  if (k.startsWith('Arrow') || k === ' ') e.preventDefault();
-});
-
-cv.addEventListener('pointerdown', (e) => {
-  const r = cv.getBoundingClientRect();
-  const x = (e.clientX - r.left) * W / r.width;
-  const y = (e.clientY - r.top) * H / r.height;
-  if (S.view !== 'room') { startGame(); return; }
-  if (S.paused) return;
-  if (S.stage === 0) {
-    if (Math.hypot(x - 268, y - 356) < 70) lockDial();
-    else if (x < 268) turnDial(-1);
-    else if (x < 470) turnDial(1);
-  } else if (S.stage === 1) {
-    if (Math.hypot(x - 618, y - 432) < 150) tiltMirror(y < 432 ? 1 : -1);
-  } else if (S.stage === 2) {
-    for (let i = 0; i < 4; i++) {
-      const lx = 928 + (i - 1.5) * 96 * 0.82;
-      if (Math.abs(x - lx) < 46 && y > 300 && y < 560) pullLever(i);
+  if (S.stage !== 2 || S.levers[i]) return;
+  if (LEVER_ORDER[S.leverStep] === i) {
+    S.levers[i] = true; S.leverStep++; S.score += 400; sfx.lever();
+    if (S.leverStep === 4) {
+      S.stage = 3; S.won = true;
+      S.score += Math.ceil(S.timeLeft) * 10;
+      sfx.win();
     }
-  }
-});
-
-/* ---------- deterministic screenshot presets ---------- */
-function applyShot() {
-  S.t = 1.2;
-  if (SHOT === 'cover') {
-    S.view = 'cover';
-  } else if (SHOT === 'play') {
-    S.view = 'room'; S.stage = 0;
-    dial = combo[0]; dialLocked[0] = combo[0]; dialPos = 1;
-    S.score = 1150; S.timeLeft = 164; S.heroX = 268;
-    say('Click! Digit 1 of 3 locked.');
-  } else if (SHOT === 'mech') {
-    S.view = 'close'; S.stage = 1;
-    dialLocked[0] = combo[0]; dialLocked[1] = combo[1]; dialLocked[2] = combo[2];
-    dialPos = 3; dial = combo[2];
-    mirrorAngle = mirrorTarget; laserCharge = 1;
-    S.doorOpen = 0.52; S.score = 2450; S.timeLeft = 121;
-    say('LASER HOME! The crystal blazes — the door moves!');
-  } else if (SHOT === 'victory') {
-    S.view = 'victory'; S.stage = 3;
-    S.score = 5210; S.timeLeft = 87; S.doorOpen = 1;
-    spawnConfetti();
-    for (const p of S.confetti) p.y = rng() * H; /* fill the frame at once */
+  } else {
+    S.levers = [false, false, false, false]; S.leverStep = 0;
+    S.timeLeft = Math.max(0, S.timeLeft - 8); sfx.bad();
   }
 }
-if (SHOT) applyShot();
-
-/* ---------- main loop ---------- */
-let last = performance.now();
-function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  if (!S.paused && !SHOT) {
-    S.t += dt;
-    if (S.msgT > 0) S.msgT -= dt;
-    if (S.shake > 0) S.shake -= dt;
-    for (let i = 0; i < 4; i++) if (leverPulled[i] > 0) leverPulled[i] += dt * 2.2;
-    if (S.view === 'room' && S.stage < 3) {
-      S.timeLeft -= dt;
-      if (S.timeLeft <= 0) { S.timeLeft = 0; S.view = 'lose'; sBad(); }
-      if (S.stage === 1 && mirrorAngle === mirrorTarget) {
-        laserCharge += dt;
-        if (laserCharge > 0.7) solveStage(2, 'CRYSTAL LIT! Now the colour levers.');
+function canvasPos(ev) {
+  const r = cv.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H };
+}
+cv.addEventListener('pointerdown', ev => {
+  if (SHOT || S.paused || S.won || S.lost) return;
+  S.started = true;
+  const p = canvasPos(ev);
+  if (S.stage === 0) {
+    for (let i = 0; i < 3; i++) {
+      const dx = 468 + (i - 1) * 71.4;
+      if (Math.abs(p.x - dx) < 46 && p.y > 404 - 238 * 0.46 && p.y < 404 - 238 * 0.2) {
+        S.digits[i] = (S.digits[i] + 1) % 10; sfx.turn(); return;
+      }
+      if (Math.abs(p.x - dx) < 46 && p.y > 404 + 238 * 0.2 && p.y < 404 + 238 * 0.46) {
+        S.digits[i] = (S.digits[i] + 9) % 10; sfx.turn(); return;
       }
     }
-    const doorGoal = S.stage >= 3 ? 1 : (S.stage >= 1 ? 0.16 : 0);
-    S.doorOpen += (doorGoal - S.doorOpen) * Math.min(1, dt * 1.6);
+    if (Math.hypot(p.x - 468, p.y - 404) < 120) tryCode();
+  } else if (S.stage === 1) {
+    S.mirror = Math.max(0, Math.min(84, S.mirror + (p.x > 430 ? 3 : -3)));
+    sfx.click();
+    if (Math.abs(S.mirror - 42) <= 4) { S.stage = 2; S.score += 700; sfx.good(); }
+  } else if (S.stage === 2) {
+    for (let i = 0; i < 4; i++) {
+      if (Math.abs(p.x - (472 + i * 148)) < 62 && p.y > 470 && p.y < 690) { pullLever(i); return; }
+    }
   }
-  ctx.save();
-  if (S.shake > 0) ctx.translate((rng() - 0.5) * 14, (rng() - 0.5) * 10);
-  if (S.view === 'cover') sceneCover();
-  else if (S.view === 'room') sceneRoom();
-  else if (S.view === 'close') sceneClose();
-  else if (S.view === 'victory') sceneVictory(SHOT ? 0.016 : dt);
-  else sceneLose();
-  ctx.restore();
+});
+window.addEventListener('keydown', ev => {
+  if (SHOT) return;
+  const k = ev.key.toLowerCase();
+  if (k === 'p') { S.paused = !S.paused; return; }
+  if (k === 'm') { S.muted = !S.muted; return; }
+  if (k === 'r') { const m = S.muted; S = freshState(); S.muted = m; return; }
+  if (S.paused || S.won || S.lost) return;
+  S.started = true;
+  if (S.stage === 0) {
+    if (k >= '1' && k <= '3') { const i = +k - 1; S.digits[i] = (S.digits[i] + 1) % 10; sfx.turn(); }
+    if (k === 'enter') tryCode();
+  } else if (S.stage === 1) {
+    if (k === 'arrowleft' || k === 'arrowright') {
+      S.mirror = Math.max(0, Math.min(84, S.mirror + (k === 'arrowright' ? 2 : -2)));
+      sfx.click();
+      if (Math.abs(S.mirror - 42) <= 4) { S.stage = 2; S.score += 700; sfx.good(); }
+    }
+  } else if (S.stage === 2) {
+    if (k >= '1' && k <= '4') pullLever(+k - 1);
+  }
+});
+function drawOverlay() {
+  if (S.paused) {
+    ctx.fillStyle = 'rgba(3,19,26,0.66)'; ctx.fillRect(0, 0, W, H);
+    glowText('PAUSED', 640, 330, 64, PAL.gold3, 'rgba(242,193,78,0.8)', 'center', 8);
+    text('P resume · M mute · R restart', 640, 396, 21, PAL.cream, 'center', 400, 'Georgia, serif');
+  } else if (S.lost) {
+    ctx.fillStyle = 'rgba(3,19,26,0.6)'; ctx.fillRect(0, 0, W, H);
+    glowText('THE ARCHIVE CLAIMS YOU', 640, 320, 58, '#ffd9de', 'rgba(224,52,79,0.85)', 'center', 3);
+    text('The water closed over the last page. Press R to try again.', 640, 388, 22, PAL.cream, 'center', 400, 'Georgia, serif');
+  } else if (!S.started && !SHOT) {
+    panel(340, 656, 600, 46, 23, 0.85);
+    text('Click / keys 1-4 · ENTER try code · P pause · M mute · R restart', 640, 680, 16.5, PAL.parchment, 'center', 700, 'Arial, sans-serif');
+  }
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const t = SHOT ? 2.35 : now / 1000;
+  if (!SHOT && S.started && !S.paused && !S.won && !S.lost) {
+    S.timeLeft -= dt;
+    S.water = Math.min(1, 0.18 + (180 - S.timeLeft) / 180 * 0.82);
+    if (S.timeLeft <= 0) { S.timeLeft = 0; S.lost = true; sfx.bad(); }
+  }
+  if (SHOT === 'cover') drawCover(S, t);
+  else if (SHOT === 'play') drawPlay(S, t);
+  else if (SHOT === 'mech') drawMech(S, t);
+  else if (SHOT === 'victory') drawVictory(S, t);
+  else if (S.won) drawVictory(S, t);
+  else if (S.stage === 0) drawPlay(S, t);
+  else drawMech(S, t);
+  if (!SHOT) drawOverlay();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-
-/* Exposed for screenshot tooling and smoke tests. */
-window.__game = {
-  world: { bodies: [], joints: [] },
-  paused: false,
-  challenges: { score: 0 },
-  state: S,
-};
-setInterval(() => {
-  window.__game.paused = S.paused;
-  window.__game.challenges.score = S.score;
-}, 250);

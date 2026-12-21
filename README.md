@@ -1,31 +1,27 @@
-# Dawn Vault — Escape Room
+# THE DROWNING ARCHIVE
 
-[![make.fun](https://make.fun/badge/best-escape-room-game-20261221-1600.svg)](https://make.fun/c/best-escape-room-game-20261221-1600)
-[![rank](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/rank.svg)](https://make.fun/c/best-escape-room-game-20261221-1600)
-[![reward](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/reward.svg)](https://make.fun/c/best-escape-room-game-20261221-1600)
-[![bounty](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/bounty.svg)](https://make.fun/c/best-escape-room-game-20261221-1600)
+[![rank](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/rank.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/rank.svg)
+[![reward](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/reward.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/reward.svg)
+[![bounty](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/bounty.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/bounty.svg)
+[![competition](https://make.fun/badge/best-escape-room-game-20261221-1600.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600.svg)
 
-You are locked inside the Dawn Vault with one giant golden key and
-three mechanisms between you and sunrise. Crack them in order before
-the 3-minute timer runs out — every second left is score.
+A first-person escape room inside a flooded cathedral library, painted
+entirely in canvas — no external assets. The water is rising and the great
+iron door is locked beneath a burning rose window.
 
-## The three mechanisms
+## How to play
 
-1. **Combination wheel** — the clue digits are carved above the dial.
-   Turn with ◀ ▶ (or A/D, or click), lock each digit with ENTER.
-2. **Laser mirror** — tilt the mirror with ▲ ▼ (or W/S, or click)
-   until the beam bends onto the crystal and it blazes.
-3. **Colour levers** — pull the four levers in the clue-dot order
-   (click, or keys 1–4). A wrong pull resets the sequence.
+Three chained mechanisms against a 180-second flood timer:
 
-Wrong moves cost 50 points. Each mechanism is worth 1000, each locked
-digit / correct lever 150, and escaping pays 10 per second remaining.
+1. **The brass combination wheel** — read the Archivist's clue, turn the
+   three digit drums (click ▲▼ or keys 1–3), press ENTER / click the hub.
+2. **The laser mirror** — tilt the mirror (click, or ← →) until the crimson
+   beam strikes the teal crystal.
+3. **The four levers** — pull them in the order of the rose:
+   gold → crimson → teal → violet (click, or keys 1–4).
 
-## Controls & tech
+Wrong moves cost seconds. Escape before the archive drowns you.
+`P` pause · `M` mute · `R` restart. Sound is synthesized with WebAudio.
 
-- ENTER / click — start; P — pause; M — mute; R — restart.
-- Pure canvas 1280×720, zero assets, WebAudio synth sound effects.
-- Deterministic scenes for screenshots: `?shot=cover|play|mech|victory&seed=7`.
-- Run the entry with `node main.ts`; it writes `dossier.json` to
-  `$MAKEFUN_OUTPUT_DIR` (default `/output`) via the vendored
-  `vendor/makefun-game.ts` dossier builder.
+Open `game/index.html` in any browser. Deterministic stills:
+`?shot=cover|play|mech|victory&seed=7`.

@@ -1,12 +1,1 @@
-{
-  "game": "Dawn Vault",
-  "seed": 7,
-  "width": 1280,
-  "height": 720,
-  "shots": [
-    { "name": "cover", "file": "screenshots/cover.jpg", "url": "?shot=cover&seed=7" },
-    { "name": "play", "file": "screenshots/play.jpg", "url": "?shot=play&seed=7" },
-    { "name": "mech", "file": "screenshots/mech.jpg", "url": "?shot=mech&seed=7" },
-    { "name": "victory", "file": "screenshots/victory.jpg", "url": "?shot=victory&seed=7" }
-  ]
-}
+[{"name":"cover.jpg","query":"?shot=cover&seed=7"},{"name":"play.jpg","query":"?shot=play&seed=7"},{"name":"mech.jpg","query":"?shot=mech&seed=7"},{"name":"victory.jpg","query":"?shot=victory&seed=7"}]

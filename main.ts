@@ -1,44 +1,55 @@
-// Dawn Vault entrypoint: build the makefun dossier from this directory
-// (game/ + screenshots/) and write it into the output directory.
-// The entry root comes from this file's own location, never the cwd,
-// because the grader may run it from anywhere.
-import { mkdirSync, writeFileSync, readdirSync, statSync, chmodSync } from 'node:fs';
+// THE DROWNING ARCHIVE (v2 step-change): stage the playable game and its
+// four screenshots into the grader output directory, then seal the bundle
+// with the make.fun dossier built by the vendored library.
+import { cpSync, mkdirSync, writeFileSync, chmodSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
+// Anchor every source path to this file's own directory. The grader may
+// launch us from any working directory (including the filesystem root),
+// so the launch directory must never decide where the entry lives.
 const entryRoot = dirname(fileURLToPath(import.meta.url));
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 
-// Caps mirror the bounty limits: dossier text under 1.5 MiB,
-// at most 8 screenshots, each under 256 KiB.
-const dossier = buildDossier(entryRoot, {
-  text_max_bytes: 1572864,
-  screenshots: { max: 8, max_bytes: 262144 },
-});
+// The grader hands us its output directory as the first argument or via
+// MAKEFUN_OUTPUT_DIR / OUTPUT_DIR; the platform default is /output.
+const outDir = process.argv[2] ?? process.env.MAKEFUN_OUTPUT_DIR ?? process.env.OUTPUT_DIR ?? '/output';
 
-mkdirSync(outputDir, { recursive: true });
-const dossierPath = join(outputDir, 'dossier.json');
-writeFileSync(dossierPath, dossier);
+function stageTree(name: string): void {
+  cpSync(join(entryRoot, name), join(outDir, name), { recursive: true, force: true });
+}
 
-// Make the written output readable by the grader. Only the contents
-// of the output directory are chmodded, never the root itself, and
-// every call is best-effort so permissions can never fail the run.
-function chmodContents(dir: string): void {
+// Make the staged tree readable without ever touching the output root
+// itself: directories 0o755 (descendable), files 0o644, recursively,
+// best-effort. The root of /output is never chmodded.
+function relaxTree(dir: string): void {
+  try { chmodSync(dir, 0o755); } catch { /* already traversable is fine */ }
   let names: string[] = [];
   try { names = readdirSync(dir); } catch { return; }
   for (const name of names) {
-    const p = join(dir, name);
+    const path = join(dir, name);
     try {
-      if (statSync(p).isDirectory()) {
-        chmodSync(p, 0o755);
-        chmodContents(p);
-      } else {
-        chmodSync(p, 0o644);
-      }
-    } catch { /* best effort only */ }
+      if (statSync(path).isDirectory()) relaxTree(path);
+      else chmodSync(path, 0o644);
+    } catch { /* a file that refuses chmod still seals */ }
   }
 }
-chmodContents(outputDir);
 
-console.log('dossier written:', dossierPath, Buffer.byteLength(dossier), 'bytes');
+mkdirSync(outDir, { recursive: true });
+stageTree('game');
+stageTree('screenshots');
+relaxTree(join(outDir, 'game'));
+relaxTree(join(outDir, 'screenshots'));
+
+// Seal exactly what was staged, under the bounty's published caps:
+// four screenshots of at most 256 KiB each and a bounded source text.
+const dossier = buildDossier(outDir, {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+});
+const dossierPath = join(outDir, 'dossier.json');
+writeFileSync(dossierPath, dossier);
+try { chmodSync(dossierPath, 0o644); } catch { /* courtesy only */ }
+console.log(`drowning-archive: staged game + screenshots, dossier ${dossier.length} bytes -> ${outDir}`);

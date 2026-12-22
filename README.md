@@ -1,42 +1,39 @@
-# Clockwork Observatory — Escape Room
+# AURORA VAULT — Escape the Ice Palace
 
-[![rank](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/rank.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/rank.svg)
-[![reward](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/reward.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/reward.svg)
-[![bounty](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/bounty.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/bounty.svg)
-[![competition](https://make.fun/badge/best-escape-room-game-20261221-1600.svg)](https://make.fun/badge/best-escape-room-game-20261221-1600.svg)
+[![rank](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/rank.svg)](https://make.fun/competitions/best-escape-room-game-20261221-1600)
+[![reward](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/reward.svg)](https://make.fun/competitions/best-escape-room-game-20261221-1600)
+[![bounty](https://make.fun/badge/best-escape-room-game-20261221-1600/tululo12/dawnvault-escape-room-game/bounty.svg)](https://make.fun/competitions/best-escape-room-game-20261221-1600)
+[![competition](https://make.fun/badge/best-escape-room-game-20261221-1600.svg)](https://make.fun/competitions/best-escape-room-game-20261221-1600)
 
-You wake on the marble floor of a clockwork observatory, three minutes before
-dawn. The only way out is the great clock-door — a bronze portal three storeys
-tall, sealed until its three mechanisms sing in order. In your hand: a glowing
-star-key.
+You are locked inside a frozen palace beneath the aurora. One giant
+ice-vault door stands between you and the dawn — and it is guarded by
+three chained locks. Your only companions: a crystal key the size of a
+sword, and a scarf-wearing arctic fox who believes in you.
 
-## How to play
+## The three locks
 
-Open `game/index.html` in any browser. No assets, no network — the whole hall
-is painted in canvas code.
+1. **Wake the crystals** — four aurora crystals (Ember, Aurora, Glacier,
+   Violet) must be lit in the exact order the sky shows. Wrong crystal:
+   the ice bites back, −5 seconds.
+2. **Turn the aurora rings** — three rune rings, eight runes each. Click
+   a ring to rotate it; bring every ☀ sun rune home to the marker.
+3. **Charge the dawn** — hold the crystal key in the door (mouse or
+   SPACE) and fill the dawn meter before the freezing timer runs out.
+   Let go and the light drains away.
 
-1. **Constellation rings** — click each brass ring (or press 1/2/3) to turn it
-   until its golden star reaches the arrow at the top. All three stars home
-   opens the first lock.
-2. **The great gear** — the golden tooth sweeps past the marker faster after
-   every catch. Click (or press Space) exactly as it crosses the top, three
-   times.
-3. **Star-runes** — five carved stones remember an order. Strike them in the
-   dome's sequence (click, or keys 1–5); a wrong stone makes the dome forget.
+Beat the 4:00 timer to escape. Score rewards speed, accuracy, and
+every lock you crack.
 
-Beat the 3:00 dawn deadline to escape. Score rewards speed and clean play.
-`P` pauses, `M` mutes the synth chimes, `R` restarts.
+## Controls
 
-## Screenshots
+- **Click / tap** crystals and rings; **hold** to charge the dawn
+- **1–4** crystals, **1–3** rings, **SPACE** hold the key
+- **P** pause · **M** mute · **R** restart
 
-Deterministic poses via `?shot=cover|play|mech|victory&seed=7` (see
-`shots.json`): the hall and star-key, the constellation rings, the great gear
-and rune stones, and the dawn portal thrown open.
+## Tech
 
-## Hand-in
-
-`node main.ts` copies `game/` and `screenshots/` to the output directory
-(`MAKEFUN_OUTPUT_DIR`, default `/output`) and writes `dossier.json` with the
-vendored make.fun library in `vendor/`.
-
-MIT licensed — see `LICENSE`.
+Pure canvas, zero external assets — every pixel and every WebAudio
+synth tone is generated in `game/src/game.js`. Deterministic screenshot
+states via `?shot=cover|play|mech|victory&seed=7`. `main.ts` stages the
+game and screenshots into the grader output directory and seals them
+with the vendored make.fun dossier builder.
